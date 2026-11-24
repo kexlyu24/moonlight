@@ -4205,6 +4205,14 @@ dependencies = [
 [[package]]
 name = "ml-storage"
 version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing",
+ "url",
+]
 
 [[package]]
 name = "ml-update"
