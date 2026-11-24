@@ -121,7 +121,7 @@ Goal of the first steps: a live repo, green CI, and one Moonlight window showing
 
 ## Phase F2 checklist (Extension Runtime v1) — In Progress
 
-- [ ] `PermissionGate`: permission checking in Rust for API permissions, host permissions, and user restrictions (`crates/ml-ext`)
+- [x] `PermissionGate` & `MatchPattern`: permission checking in Rust for API permissions, host permissions, `activeTab` temporary grants, and user site restrictions (`crates/ml-ext`)
 - [ ] CRX3 package verification and safe ZIP unpacking (`crates/ml-ext`)
 - [ ] Alpha `chrome.*` APIs implementation (`crates/ml-ext-api`):
   - [ ] `chrome.runtime`
