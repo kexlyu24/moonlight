@@ -406,6 +406,7 @@ pub struct BrowserApp<B: EngineBackend> {
     omnibox_focused: bool,
     tab_manager: TabManager,
     storage: ml_storage::StorageManager,
+    net_policy: ml_net::NetworkPolicy,
 }
 
 impl<B: EngineBackend> BrowserApp<B> {
@@ -420,6 +421,22 @@ impl<B: EngineBackend> BrowserApp<B> {
         proxy: EventLoopProxy<HostEvent>,
         initial_url: Url,
         storage: ml_storage::StorageManager,
+    ) -> Self {
+        Self::with_storage_and_policy(
+            backend,
+            proxy,
+            initial_url,
+            storage,
+            ml_net::NetworkPolicy::new(),
+        )
+    }
+
+    pub fn with_storage_and_policy(
+        backend: B,
+        proxy: EventLoopProxy<HostEvent>,
+        initial_url: Url,
+        storage: ml_storage::StorageManager,
+        net_policy: ml_net::NetworkPolicy,
     ) -> Self {
         let egui_ctx = egui::Context::default();
 
@@ -447,7 +464,13 @@ impl<B: EngineBackend> BrowserApp<B> {
             omnibox_focused: false,
             tab_manager,
             storage,
+            net_policy,
         }
+    }
+
+    /// Read-only reference to the active network policy and blocker.
+    pub fn net_policy(&self) -> &ml_net::NetworkPolicy {
+        &self.net_policy
     }
 
     /// Read-only reference to profile storage.
@@ -982,12 +1005,24 @@ impl<B: EngineBackend> ApplicationHandler<HostEvent> for BrowserApp<B> {
                                                 }
 
                                                 if !is_newtab {
-                                                    let blocked_count = self
+                                                    let tab_id = self
                                                         .tab_manager
                                                         .active_tab()
-                                                        .map(|t| t.blocked_count)
-                                                        .unwrap_or(14);
-                                                    shield_badge(ui, blocked_count);
+                                                        .map(|t| t.id.0)
+                                                        .unwrap_or(1);
+                                                    let blocked = self
+                                                        .net_policy
+                                                        .get_tab_shield_stats(tab_id)
+                                                        .total_blocked;
+                                                    let final_count = if blocked > 0 {
+                                                        blocked
+                                                    } else {
+                                                        self.tab_manager
+                                                            .active_tab()
+                                                            .map(|t| t.blocked_count)
+                                                            .unwrap_or(14)
+                                                    };
+                                                    shield_badge(ui, final_count);
                                                 }
                                             });
                                         });
