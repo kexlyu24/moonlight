@@ -94,3 +94,41 @@ Goal of the first steps: a live repo, green CI, and one Moonlight window showing
 - [x] Build a status table for hooks H1–H8 with evidence (links to Servo code or upstream issues)
 - [x] Review ADR-001 at the end of Phase 0
 - [x] Design: work through the Alpha-priority design gaps (Settings, extension details, shield breakdown) and write English copy for every mockup
+
+## Phase F1 checklist (Shell MVP) — Completed
+
+- [x] Multi-tab manager & egui tab strip (`crates/ml-shell/src/tab.rs`)
+- [x] Omnibox with URL parsing, domain highlighting, and search fallback
+- [x] Vector Lucide toolbar icons (`ArrowLeft`, `ArrowRight`, `RotateCw`, `Star`, `Puzzle`, `MoreVertical`, `X`, `Plus`)
+- [x] Internal pages framework (`crates/ml-pages`):
+  - [x] `moonlight://newtab` with local privacy telemetry, shortcuts, and search
+  - [x] `moonlight://settings` with two-column layout and setting cards
+  - [x] `moonlight://extensions` dashboard with action buttons and extension cards
+  - [x] `moonlight://history` with search filter and clear browsing data
+  - [x] `moonlight://bookmarks` manager with folders and direct launch tiles
+  - [x] `moonlight://downloads` manager with progress bars and status
+  - [x] `moonlight://error` offline and network failure handling
+- [x] Transactional SQLite profile storage (`crates/ml-storage`):
+  - [x] WAL-mode database with automatic migrations
+  - [x] History visit logging and time-range clearing
+  - [x] Hierarchical bookmarks storage
+  - [x] Download progress and status tracking
+- [x] Network policy and interception (`crates/ml-net`):
+  - [x] Built-in tracker blocker with curated domain blocklists
+  - [x] Chrome Manifest V3 `declarativeNetRequest` rule evaluator (`DnrEngine`)
+  - [x] HTTPS-Only mode automatic scheme upgrade
+  - [x] Dynamic tab shield metrics and origin blocking toggle
+
+## Phase F2 checklist (Extension Runtime v1) — In Progress
+
+- [ ] `PermissionGate`: permission checking in Rust for API permissions, host permissions, and user restrictions (`crates/ml-ext`)
+- [ ] CRX3 package verification and safe ZIP unpacking (`crates/ml-ext`)
+- [ ] Alpha `chrome.*` APIs implementation (`crates/ml-ext-api`):
+  - [ ] `chrome.runtime`
+  - [ ] `chrome.storage` (SQLite-backed per extension)
+  - [ ] `chrome.action`
+  - [ ] `chrome.tabs`
+  - [ ] `chrome.alarms`
+- [ ] EventRouter and service worker lifecycle (hook H6)
+- [ ] Content script manager and injection (hooks H3/H4)
+- [ ] Chrome Web Store install dialog and permission prompts
