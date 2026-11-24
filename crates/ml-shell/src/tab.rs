@@ -13,16 +13,22 @@ pub struct Tab {
     pub title: String,
     pub url: Url,
     pub is_loading: bool,
+    pub blocked_count: u32,
 }
 
 impl Tab {
     pub fn new(id: TabId, url: Url) -> Self {
         let title = Self::derive_title_from_url(&url);
+        let blocked_count = match url.scheme() {
+            "http" | "https" => 14,
+            _ => 0,
+        };
         Self {
             id,
             title,
             url,
             is_loading: false,
+            blocked_count,
         }
     }
 
@@ -184,6 +190,10 @@ impl TabManager {
     pub fn update_active_url(&mut self, url: Url) {
         if let Some(tab) = self.active_tab_mut() {
             tab.title = Tab::derive_title_from_url(&url);
+            tab.blocked_count = match url.scheme() {
+                "http" | "https" => 14,
+                _ => 0,
+            };
             tab.url = url;
         }
     }

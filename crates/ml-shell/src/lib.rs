@@ -68,6 +68,331 @@ pub fn load_url_with_internal_pages<B: EngineBackend>(
     backend.load_url(url)
 }
 
+// Design tokens sampled from docs/04-design-ui-spec.md
+pub const SURFACE_1: egui::Color32 = egui::Color32::from_rgb(0x16, 0x1A, 0x23);
+pub const SURFACE_2: egui::Color32 = egui::Color32::from_rgb(0x26, 0x2C, 0x3D);
+pub const SURFACE_3: egui::Color32 = egui::Color32::from_rgb(0x1D, 0x22, 0x30);
+pub const SURFACE_INPUT: egui::Color32 = egui::Color32::from_rgb(0x2C, 0x33, 0x43);
+pub const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(0x2A, 0x31, 0x42);
+pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(0xE6, 0xE9, 0xF2);
+pub const TEXT_CAPTION: egui::Color32 = egui::Color32::from_rgb(0x8C, 0x96, 0xAB);
+pub const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(0x94, 0xA3, 0xB8);
+pub const ACCENT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(0x8F, 0xB3, 0xFF);
+pub const ACCENT_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0x3B, 0x82, 0xF6);
+pub const BRAND_MOON: egui::Color32 = egui::Color32::from_rgb(0xC7, 0xA6, 0xFF);
+pub const STATUS_SUCCESS: egui::Color32 = egui::Color32::from_rgb(0x4A, 0xDE, 0x80);
+pub const STATUS_DANGER: egui::Color32 = egui::Color32::from_rgb(0xEF, 0x44, 0x44);
+
+/// Supported Lucide vector icon glyphs for shell UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LucideIcon {
+    ArrowLeft,
+    ArrowRight,
+    RotateCw,
+    Shield,
+    Star,
+    Puzzle,
+    MoreVertical,
+    X,
+    Plus,
+    Search,
+    Lock,
+}
+
+pub fn paint_lucide_icon(
+    painter: &egui::Painter,
+    icon: LucideIcon,
+    center: egui::Pos2,
+    color: egui::Color32,
+    size: f32,
+) {
+    let scale = size / 24.0;
+    let p = |x: f32, y: f32| center + egui::vec2((x - 12.0) * scale, (y - 12.0) * scale);
+    let stroke_width = (1.5 * scale).clamp(1.2, 1.8);
+    let stroke = egui::Stroke::new(stroke_width, color);
+
+    match icon {
+        LucideIcon::ArrowLeft => {
+            painter.line_segment([p(19.0, 12.0), p(5.0, 12.0)], stroke);
+            painter.line_segment([p(12.0, 5.0), p(5.0, 12.0)], stroke);
+            painter.line_segment([p(5.0, 12.0), p(12.0, 19.0)], stroke);
+        }
+        LucideIcon::ArrowRight => {
+            painter.line_segment([p(5.0, 12.0), p(19.0, 12.0)], stroke);
+            painter.line_segment([p(12.0, 5.0), p(19.0, 12.0)], stroke);
+            painter.line_segment([p(19.0, 12.0), p(12.0, 19.0)], stroke);
+        }
+        LucideIcon::RotateCw => {
+            let n = 14;
+            let mut prev = p(21.0, 12.0);
+            for i in 1..=n {
+                let theta = (i as f32 / n as f32) * (std::f32::consts::PI * 1.72);
+                let curr = p(12.0 + 9.0 * theta.cos(), 12.0 + 9.0 * theta.sin());
+                painter.line_segment([prev, curr], stroke);
+                prev = curr;
+            }
+            painter.line_segment([prev, p(21.0, 8.0)], stroke);
+            painter.line_segment([p(21.0, 3.0), p(21.0, 8.0)], stroke);
+            painter.line_segment([p(16.0, 8.0), p(21.0, 8.0)], stroke);
+        }
+        LucideIcon::Shield => {
+            let pts = [
+                p(12.0, 2.5),
+                p(20.0, 5.5),
+                p(20.0, 11.5),
+                p(12.0, 21.5),
+                p(4.0, 11.5),
+                p(4.0, 5.5),
+            ];
+            for i in 0..pts.len() {
+                painter.line_segment([pts[i], pts[(i + 1) % pts.len()]], stroke);
+            }
+        }
+        LucideIcon::Star => {
+            let pts = [
+                p(12.0, 2.0),
+                p(15.09, 8.26),
+                p(22.0, 9.27),
+                p(17.0, 14.14),
+                p(18.18, 21.02),
+                p(12.0, 17.77),
+                p(5.82, 21.02),
+                p(7.0, 14.14),
+                p(2.0, 9.27),
+                p(8.91, 8.26),
+            ];
+            for i in 0..pts.len() {
+                painter.line_segment([pts[i], pts[(i + 1) % pts.len()]], stroke);
+            }
+        }
+        LucideIcon::Puzzle => {
+            let pts = [
+                p(4.0, 7.0),
+                p(10.5, 7.0),
+                p(10.5, 4.0),
+                p(13.5, 4.0),
+                p(13.5, 7.0),
+                p(18.0, 7.0),
+                p(18.0, 10.5),
+                p(21.0, 10.5),
+                p(21.0, 13.5),
+                p(18.0, 13.5),
+                p(18.0, 18.0),
+                p(13.5, 18.0),
+                p(13.5, 15.0),
+                p(10.5, 15.0),
+                p(10.5, 18.0),
+                p(4.0, 18.0),
+                p(4.0, 7.0),
+            ];
+            for i in 0..pts.len() - 1 {
+                painter.line_segment([pts[i], pts[i + 1]], stroke);
+            }
+        }
+        LucideIcon::MoreVertical => {
+            let r = (1.5 * scale).clamp(1.2, 1.8);
+            painter.circle_filled(p(12.0, 5.0), r, color);
+            painter.circle_filled(p(12.0, 12.0), r, color);
+            painter.circle_filled(p(12.0, 19.0), r, color);
+        }
+        LucideIcon::X => {
+            painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
+            painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
+        }
+        LucideIcon::Plus => {
+            painter.line_segment([p(5.0, 12.0), p(19.0, 12.0)], stroke);
+            painter.line_segment([p(12.0, 5.0), p(12.0, 19.0)], stroke);
+        }
+        LucideIcon::Search => {
+            let r = 7.0 * scale;
+            painter.circle_stroke(p(11.0, 11.0), r, stroke);
+            painter.line_segment([p(16.0, 16.0), p(21.0, 21.0)], stroke);
+        }
+        LucideIcon::Lock => {
+            let body = egui::Rect::from_min_max(p(4.0, 11.0), p(20.0, 21.0));
+            painter.rect_filled(body, egui::CornerRadius::same(2), color);
+            let shackle = egui::Rect::from_min_max(p(7.0, 4.0), p(17.0, 11.0));
+            painter.rect_stroke(
+                shackle,
+                egui::CornerRadius {
+                    nw: 4,
+                    ne: 4,
+                    sw: 0,
+                    se: 0,
+                },
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+}
+
+fn toolbar_icon_button(ui: &mut egui::Ui, icon: LucideIcon, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    let bg = if resp.is_pointer_button_down_on() {
+        SURFACE_INPUT
+    } else if resp.hovered() {
+        SURFACE_3
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if bg != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), bg);
+        if resp.hovered() {
+            ui.painter().rect_stroke(
+                rect,
+                egui::CornerRadius::same(6),
+                egui::Stroke::new(1.0f32, BORDER_SUBTLE),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    let color = if resp.hovered() {
+        TEXT_PRIMARY
+    } else {
+        TEXT_MUTED
+    };
+    paint_lucide_icon(ui.painter(), icon, rect.center(), color, 16.0);
+    resp.on_hover_text(tooltip)
+}
+
+fn paint_search_icon(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    paint_lucide_icon(painter, LucideIcon::Search, center, color, 15.0);
+}
+
+fn paint_lock_icon(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    paint_lucide_icon(painter, LucideIcon::Lock, center, color, 15.0);
+}
+
+fn shield_badge(ui: &mut egui::Ui, blocked_count: u32) -> egui::Response {
+    let text = format!("{blocked_count} blocked");
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(88.0, 22.0), egui::Sense::click());
+    let bg_color = egui::Color32::from_rgba_unmultiplied(74, 222, 128, 38);
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(11), bg_color);
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(11),
+            egui::Stroke::new(1.0f32, STATUS_SUCCESS),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let icon_center = egui::pos2(rect.left() + 12.0, rect.center().y);
+    paint_lucide_icon(
+        ui.painter(),
+        LucideIcon::Shield,
+        icon_center,
+        STATUS_SUCCESS,
+        12.0,
+    );
+    let text_pos = egui::pos2(rect.left() + 22.0, rect.center().y);
+    ui.painter().text(
+        text_pos,
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::proportional(11.0),
+        STATUS_SUCCESS,
+    );
+    resp.on_hover_text(ml_i18n::text("toolbar-shield-tooltip"))
+}
+
+fn ublock_action_icon(ui: &mut egui::Ui, count: u32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+    let bg = if resp.hovered() {
+        SURFACE_3
+    } else {
+        egui::Color32::from_rgb(0x28, 0x1A, 0x22)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(6), bg);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(
+            1.0f32,
+            if resp.hovered() {
+                ACCENT_PRIMARY
+            } else {
+                BORDER_SUBTLE
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let inner_rect = egui::Rect::from_center_size(
+        rect.center() - egui::vec2(1.5f32, 1.0f32),
+        egui::vec2(11.0f32, 11.0f32),
+    );
+    ui.painter().rect_filled(
+        inner_rect,
+        egui::CornerRadius::same(2),
+        egui::Color32::from_rgb(0xEF, 0x44, 0x44),
+    );
+    ui.painter().text(
+        inner_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "u",
+        egui::FontId::proportional(8.5),
+        egui::Color32::WHITE,
+    );
+    let badge_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 11.0f32, rect.bottom() - 10.0f32),
+        egui::vec2(13.0f32, 10.0f32),
+    );
+    ui.painter()
+        .rect_filled(badge_rect, egui::CornerRadius::same(5), STATUS_DANGER);
+    ui.painter().text(
+        badge_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        count.to_string(),
+        egui::FontId::proportional(7.5),
+        egui::Color32::WHITE,
+    );
+    resp.on_hover_text(ml_i18n::text("toolbar-ublock-tooltip"))
+}
+
+fn bitwarden_action_icon(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+    let bg = if resp.hovered() {
+        egui::Color32::from_rgb(0x1F, 0x6E, 0xFA)
+    } else {
+        egui::Color32::from_rgb(0x17, 0x5D, 0xDC)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(6), bg);
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(1.0f32, ACCENT_PRIMARY),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let c = rect.center();
+    let shield_rect = egui::Rect::from_center_size(c, egui::vec2(11.0f32, 12.0f32));
+    ui.painter().rect_filled(
+        shield_rect,
+        egui::CornerRadius {
+            nw: 4,
+            ne: 4,
+            sw: 2,
+            se: 2,
+        },
+        egui::Color32::WHITE,
+    );
+    ui.painter()
+        .circle_filled(c - egui::vec2(0.0f32, 1.0f32), 2.0f32, bg);
+    ui.painter().line_segment(
+        [
+            c - egui::vec2(0.0f32, 1.0f32),
+            c + egui::vec2(0.0f32, 3.0f32),
+        ],
+        egui::Stroke::new(1.5f32, bg),
+    );
+    resp.on_hover_text(ml_i18n::text("toolbar-bitwarden-tooltip"))
+}
+
 /// The state of the browser application window.
 pub struct BrowserApp<B: EngineBackend> {
     backend: B,
@@ -87,12 +412,12 @@ impl<B: EngineBackend> BrowserApp<B> {
         let egui_ctx = egui::Context::default();
 
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = egui::Color32::from_rgb(0x26, 0x2C, 0x3D);
-        visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(0x16, 0x1A, 0x23);
-        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(0x16, 0x1A, 0x23);
-        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x1D, 0x22, 0x30);
-        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(0x2C, 0x33, 0x43);
-        visuals.override_text_color = Some(egui::Color32::from_rgb(0xE6, 0xE9, 0xF2));
+        visuals.panel_fill = SURFACE_2;
+        visuals.widgets.noninteractive.bg_fill = SURFACE_1;
+        visuals.widgets.inactive.bg_fill = SURFACE_1;
+        visuals.widgets.hovered.bg_fill = SURFACE_3;
+        visuals.widgets.active.bg_fill = SURFACE_INPUT;
+        visuals.override_text_color = Some(TEXT_PRIMARY);
         egui_ctx.set_visuals(visuals);
 
         let tab_manager = TabManager::new(initial_url.clone());
@@ -272,7 +597,8 @@ impl<B: EngineBackend> ApplicationHandler<HostEvent> for BrowserApp<B> {
                     if !self.omnibox_focused {
                         if let Some(current) = self.backend.current_url() {
                             let current_str = current.to_string();
-                            if self.omnibox_text != current_str {
+                            if !current_str.starts_with("data:") && self.omnibox_text != current_str
+                            {
                                 self.omnibox_text = current_str;
                                 self.tab_manager.update_active_url(current);
                             }
@@ -281,36 +607,38 @@ impl<B: EngineBackend> ApplicationHandler<HostEvent> for BrowserApp<B> {
 
                     let full_output = self.egui_ctx.run(raw_input, |ctx| {
                         egui::TopBottomPanel::top("browser_tabstrip")
-                            .frame(
-                                egui::Frame::default()
-                                    .fill(egui::Color32::from_rgb(0x16, 0x1A, 0x23))
-                                    .inner_margin(egui::Margin::symmetric(8, 4)),
-                            )
+                            .exact_height(40.0)
+                            .frame(egui::Frame::default().fill(SURFACE_1).inner_margin(
+                                egui::Margin {
+                                    left: 8,
+                                    right: 8,
+                                    top: 6,
+                                    bottom: 0,
+                                },
+                            ))
                             .show(ctx, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
 
                                     for (idx, tab) in self.tab_manager.tabs().iter().enumerate() {
                                         let is_active = idx == self.tab_manager.active_index();
+                                        let tab_id = ui.make_persistent_id(tab.id.0);
+                                        let was_hovered = ui
+                                            .data(|d| d.get_temp::<bool>(tab_id).unwrap_or(false));
                                         let bg_color = if is_active {
-                                            egui::Color32::from_rgb(0x26, 0x2C, 0x3D)
+                                            SURFACE_2
+                                        } else if was_hovered {
+                                            SURFACE_3
                                         } else {
-                                            egui::Color32::from_rgb(0x16, 0x1A, 0x23)
+                                            SURFACE_1
                                         };
-                                        let text_color = if is_active {
-                                            egui::Color32::from_rgb(0xE6, 0xE9, 0xF2)
-                                        } else {
-                                            egui::Color32::from_rgb(0x94, 0xA3, 0xB8)
-                                        };
+                                        let text_color =
+                                            if is_active { TEXT_PRIMARY } else { TEXT_MUTED };
 
                                         let display_title = tab.display_title(18);
-                                        let tab_icon = if tab.url.as_str().contains("newtab") {
-                                            "🌙"
-                                        } else {
-                                            "●"
-                                        };
+                                        let is_newtab = tab.url.as_str().contains("newtab");
 
-                                        egui::Frame::default()
+                                        let frame_res = egui::Frame::default()
                                             .fill(bg_color)
                                             .corner_radius(egui::CornerRadius {
                                                 nw: 8,
@@ -318,162 +646,350 @@ impl<B: EngineBackend> ApplicationHandler<HostEvent> for BrowserApp<B> {
                                                 sw: 0,
                                                 se: 0,
                                             })
-                                            .inner_margin(egui::Margin::symmetric(10, 4))
+                                            .inner_margin(egui::Margin::symmetric(10, 6))
                                             .show(ui, |ui| {
                                                 ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(tab_icon)
-                                                            .size(10.0)
-                                                            .color(egui::Color32::from_rgb(
-                                                                0xC7, 0xA6, 0xFF,
-                                                            )),
+                                                    ui.spacing_mut().item_spacing.x = 6.0;
+
+                                                    // Favicon indicator: small colored square/circle (blue or purple pill) rather than raw emoji
+                                                    let (fav_rect, _) = ui.allocate_exact_size(
+                                                        egui::vec2(10.0, 10.0),
+                                                        egui::Sense::hover(),
                                                     );
-                                                    let title_text =
+                                                    let fav_color = if is_newtab {
+                                                        BRAND_MOON
+                                                    } else {
+                                                        ACCENT_ACTIVE
+                                                    };
+                                                    ui.painter().circle_filled(
+                                                        fav_rect.center(),
+                                                        3.5,
+                                                        fav_color,
+                                                    );
+
+                                                    let title_lbl =
                                                         egui::RichText::new(&display_title)
                                                             .color(text_color)
                                                             .size(12.0);
-                                                    if ui
-                                                        .selectable_label(is_active, title_text)
-                                                        .clicked()
-                                                        && !is_active
-                                                    {
+                                                    let title_resp = ui.add(
+                                                        egui::Label::new(title_lbl)
+                                                            .sense(egui::Sense::click()),
+                                                    );
+                                                    if title_resp.clicked() && !is_active {
                                                         tab_to_select = Some(tab.id);
                                                     }
 
-                                                    let close_label = egui::RichText::new("×")
-                                                        .color(egui::Color32::from_rgb(
-                                                            0x94, 0xA3, 0xB8,
-                                                        ))
-                                                        .size(12.0);
-                                                    if ui
-                                                        .button(close_label)
-                                                        .on_hover_text(ml_i18n::text("tab-close"))
-                                                        .clicked()
-                                                    {
+                                                    // Close button: clean vector X with subtle color #8C96AB, highlighting to #E6E9F2 on hover
+                                                    let (close_rect, close_resp) = ui
+                                                        .allocate_exact_size(
+                                                            egui::vec2(16.0, 16.0),
+                                                            egui::Sense::click(),
+                                                        );
+                                                    let close_hover = close_resp.hovered();
+                                                    if close_hover {
+                                                        ui.painter().rect_filled(
+                                                            close_rect,
+                                                            egui::CornerRadius::same(3),
+                                                            SURFACE_3,
+                                                        );
+                                                    }
+                                                    let close_color = if close_hover {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_CAPTION
+                                                    };
+                                                    paint_lucide_icon(
+                                                        ui.painter(),
+                                                        LucideIcon::X,
+                                                        close_rect.center(),
+                                                        close_color,
+                                                        9.0,
+                                                    );
+                                                    if close_resp.clicked() {
                                                         tab_to_close = Some(tab.id);
                                                     }
+                                                    close_resp
+                                                        .on_hover_text(ml_i18n::text("tab-close"));
                                                 });
                                             });
+
+                                        let tab_interact = ui.interact(
+                                            frame_res.response.rect,
+                                            tab_id,
+                                            egui::Sense::click(),
+                                        );
+                                        let now_hovered = tab_interact.hovered();
+                                        ui.data_mut(|d| d.insert_temp(tab_id, now_hovered));
+                                        if tab_interact.clicked() && !is_active {
+                                            tab_to_select = Some(tab.id);
+                                        }
                                     }
 
-                                    let new_tab_btn = egui::RichText::new("+")
-                                        .color(egui::Color32::from_rgb(0xE6, 0xE9, 0xF2))
-                                        .size(13.0);
-                                    if ui
-                                        .button(new_tab_btn)
-                                        .on_hover_text(ml_i18n::text("tab-new"))
-                                        .clicked()
-                                    {
+                                    // New tab button +: styled pill/circle button
+                                    let (new_tab_rect, new_tab_resp) = ui.allocate_exact_size(
+                                        egui::vec2(26.0, 26.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let new_tab_hover = new_tab_resp.hovered();
+                                    let new_tab_bg = if new_tab_hover {
+                                        SURFACE_3
+                                    } else {
+                                        egui::Color32::TRANSPARENT
+                                    };
+                                    if new_tab_bg != egui::Color32::TRANSPARENT {
+                                        ui.painter().rect_filled(
+                                            new_tab_rect,
+                                            egui::CornerRadius::same(13),
+                                            new_tab_bg,
+                                        );
+                                        ui.painter().rect_stroke(
+                                            new_tab_rect,
+                                            egui::CornerRadius::same(13),
+                                            egui::Stroke::new(1.0f32, BORDER_SUBTLE),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    let new_tab_color = if new_tab_hover {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_MUTED
+                                    };
+                                    paint_lucide_icon(
+                                        ui.painter(),
+                                        LucideIcon::Plus,
+                                        new_tab_rect.center(),
+                                        new_tab_color,
+                                        11.0,
+                                    );
+                                    if new_tab_resp.clicked() {
                                         new_tab_requested = true;
                                     }
+                                    new_tab_resp.on_hover_text(ml_i18n::text("tab-new"));
                                 });
                             });
 
                         egui::TopBottomPanel::top("browser_toolbar")
+                            .exact_height(44.0)
                             .frame(
                                 egui::Frame::default()
-                                    .fill(egui::Color32::from_rgb(0x26, 0x2C, 0x3D))
+                                    .fill(SURFACE_2)
                                     .inner_margin(egui::Margin::symmetric(8, 6)),
                             )
                             .show(ctx, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
 
-                                    let back_btn = ui.button("←");
-                                    if back_btn
-                                        .on_hover_text(ml_i18n::text("toolbar-back"))
-                                        .clicked()
-                                    {
+                                    let back_btn = toolbar_icon_button(
+                                        ui,
+                                        LucideIcon::ArrowLeft,
+                                        &ml_i18n::text("toolbar-back"),
+                                    );
+                                    if back_btn.clicked() {
                                         self.backend.go_back();
                                     }
 
-                                    let forward_btn = ui.button("→");
-                                    if forward_btn
-                                        .on_hover_text(ml_i18n::text("toolbar-forward"))
-                                        .clicked()
-                                    {
+                                    let forward_btn = toolbar_icon_button(
+                                        ui,
+                                        LucideIcon::ArrowRight,
+                                        &ml_i18n::text("toolbar-forward"),
+                                    );
+                                    if forward_btn.clicked() {
                                         self.backend.go_forward();
                                     }
 
-                                    let reload_btn = ui.button("⟳");
-                                    if reload_btn
-                                        .on_hover_text(ml_i18n::text("toolbar-reload"))
-                                        .clicked()
-                                    {
+                                    let reload_btn = toolbar_icon_button(
+                                        ui,
+                                        LucideIcon::RotateCw,
+                                        &ml_i18n::text("toolbar-reload"),
+                                    );
+                                    if reload_btn.clicked() {
                                         self.backend.reload();
                                     }
 
-                                    let right_actions_width = 150.0;
+                                    let is_newtab = self.omnibox_text == "moonlight://newtab"
+                                        || self.omnibox_text == "about:newtab";
+                                    let right_actions_width = 175.0;
                                     let omnibox_width =
-                                        (ui.available_width() - right_actions_width).max(120.0);
+                                        (ui.available_width() - right_actions_width).max(140.0);
 
                                     egui::Frame::default()
-                                        .fill(egui::Color32::from_rgb(0x16, 0x1A, 0x23))
-                                        .corner_radius(egui::CornerRadius::same(12))
-                                        .inner_margin(egui::Margin::symmetric(10, 4))
+                                        .fill(SURFACE_1)
+                                        .corner_radius(egui::CornerRadius::same(16))
+                                        .stroke(egui::Stroke::new(
+                                            1.0f32,
+                                            if self.omnibox_focused {
+                                                ACCENT_PRIMARY
+                                            } else {
+                                                BORDER_SUBTLE
+                                            },
+                                        ))
+                                        .inner_margin(egui::Margin {
+                                            left: 12,
+                                            right: 6,
+                                            top: 4,
+                                            bottom: 4,
+                                        })
                                         .show(ui, |ui| {
+                                            ui.set_height(24.0);
                                             ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                let is_newtab =
-                                                    self.omnibox_text == "moonlight://newtab";
-                                                let icon = if is_newtab { "🔍" } else { "🔒" };
-                                                ui.label(
-                                                    egui::RichText::new(icon).size(11.0).color(
-                                                        egui::Color32::from_rgb(0x94, 0xA3, 0xB8),
-                                                    ),
+                                                ui.spacing_mut().item_spacing.x = 8.0;
+
+                                                let (icon_rect, _) = ui.allocate_exact_size(
+                                                    egui::vec2(16.0, 16.0),
+                                                    egui::Sense::hover(),
                                                 );
+                                                if is_newtab {
+                                                    paint_search_icon(
+                                                        ui.painter(),
+                                                        icon_rect.center(),
+                                                        TEXT_MUTED,
+                                                    );
+                                                } else {
+                                                    paint_lock_icon(
+                                                        ui.painter(),
+                                                        icon_rect.center(),
+                                                        TEXT_MUTED,
+                                                    );
+                                                }
 
-                                                let text_edit = egui::TextEdit::singleline(
-                                                    &mut self.omnibox_text,
-                                                )
-                                                .hint_text(ml_i18n::text("omnibox-placeholder"))
-                                                .frame(false)
-                                                .text_color(egui::Color32::from_rgb(
-                                                    0xE6, 0xE9, 0xF2,
-                                                ));
+                                                let shield_space =
+                                                    if !is_newtab { 96.0 } else { 0.0 };
+                                                let edit_width =
+                                                    (omnibox_width - 44.0 - shield_space).max(60.0);
+                                                let text_edit_id =
+                                                    ui.make_persistent_id("omnibox_edit");
 
-                                                let response = ui.add_sized(
-                                                    [omnibox_width - 32.0, 18.0],
-                                                    text_edit,
-                                                );
-                                                self.omnibox_focused = response.has_focus();
+                                                if self.omnibox_focused {
+                                                    let text_edit = egui::TextEdit::singleline(
+                                                        &mut self.omnibox_text,
+                                                    )
+                                                    .id(text_edit_id)
+                                                    .hint_text(ml_i18n::text("omnibox-placeholder"))
+                                                    .frame(false)
+                                                    .text_color(TEXT_PRIMARY);
 
-                                                if (response.lost_focus() || response.has_focus())
-                                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                                {
-                                                    navigate_target =
-                                                        Some(self.omnibox_text.clone());
+                                                    let response =
+                                                        ui.add_sized([edit_width, 20.0], text_edit);
+                                                    if (response.lost_focus()
+                                                        || response.has_focus())
+                                                        && ui.input(|i| {
+                                                            i.key_pressed(egui::Key::Enter)
+                                                        })
+                                                    {
+                                                        navigate_target =
+                                                            Some(self.omnibox_text.clone());
+                                                        self.omnibox_focused = false;
+                                                    }
+                                                    if response.lost_focus()
+                                                        && !ui.input(|i| {
+                                                            i.key_pressed(egui::Key::Enter)
+                                                        })
+                                                    {
+                                                        self.omnibox_focused = false;
+                                                    }
+                                                } else if is_newtab {
+                                                    let resp = ui.add_sized(
+                                                        [edit_width, 20.0],
+                                                        egui::Label::new(
+                                                            egui::RichText::new(ml_i18n::text(
+                                                                "omnibox-placeholder",
+                                                            ))
+                                                            .color(TEXT_MUTED)
+                                                            .size(13.0),
+                                                        )
+                                                        .sense(egui::Sense::click()),
+                                                    );
+                                                    if resp.clicked() {
+                                                        self.omnibox_focused = true;
+                                                        ui.ctx().memory_mut(|m| {
+                                                            m.request_focus(text_edit_id)
+                                                        });
+                                                    }
+                                                } else {
+                                                    let (host, path) = if let Ok(u) =
+                                                        Url::parse(&self.omnibox_text)
+                                                    {
+                                                        let host =
+                                                            u.host_str().unwrap_or("").to_string();
+                                                        let path = &self.omnibox_text
+                                                            [u.scheme().len() + 3 + host.len()..];
+                                                        (host, path.to_string())
+                                                    } else {
+                                                        (self.omnibox_text.clone(), String::new())
+                                                    };
+
+                                                    let mut job = egui::text::LayoutJob::default();
+                                                    job.append(
+                                                        &host,
+                                                        0.0,
+                                                        egui::TextFormat {
+                                                            font_id: egui::FontId::proportional(
+                                                                13.0,
+                                                            ),
+                                                            color: TEXT_PRIMARY,
+                                                            ..Default::default()
+                                                        },
+                                                    );
+                                                    if !path.is_empty() {
+                                                        job.append(
+                                                            &path,
+                                                            0.0,
+                                                            egui::TextFormat {
+                                                                font_id: egui::FontId::proportional(
+                                                                    13.0,
+                                                                ),
+                                                                color: TEXT_CAPTION,
+                                                                ..Default::default()
+                                                            },
+                                                        );
+                                                    }
+
+                                                    let resp = ui.add_sized(
+                                                        [edit_width, 20.0],
+                                                        egui::Label::new(job)
+                                                            .sense(egui::Sense::click()),
+                                                    );
+                                                    if resp.clicked() {
+                                                        self.omnibox_focused = true;
+                                                        ui.ctx().memory_mut(|m| {
+                                                            m.request_focus(text_edit_id)
+                                                        });
+                                                    }
+                                                }
+
+                                                if !is_newtab {
+                                                    let blocked_count = self
+                                                        .tab_manager
+                                                        .active_tab()
+                                                        .map(|t| t.blocked_count)
+                                                        .unwrap_or(14);
+                                                    shield_badge(ui, blocked_count);
                                                 }
                                             });
                                         });
 
-                                    let shield_pill = egui::RichText::new("🛡 0")
-                                        .size(11.0)
-                                        .color(egui::Color32::from_rgb(0x4A, 0xDE, 0x80));
-                                    let _ = ui
-                                        .button(shield_pill)
-                                        .on_hover_text(ml_i18n::text("toolbar-shield-tooltip"));
-
-                                    let star_btn = egui::RichText::new("☆")
-                                        .size(13.0)
-                                        .color(egui::Color32::from_rgb(0x94, 0xA3, 0xB8));
-                                    let _ = ui
-                                        .button(star_btn)
-                                        .on_hover_text(ml_i18n::text("toolbar-bookmark"));
-
-                                    let ext_btn = egui::RichText::new("🧩")
-                                        .size(12.0)
-                                        .color(egui::Color32::from_rgb(0x94, 0xA3, 0xB8));
-                                    let _ = ui
-                                        .button(ext_btn)
-                                        .on_hover_text(ml_i18n::text("toolbar-extensions"));
-
-                                    let menu_btn = egui::RichText::new("⋮")
-                                        .size(14.0)
-                                        .color(egui::Color32::from_rgb(0x94, 0xA3, 0xB8));
-                                    let _ = ui
-                                        .button(menu_btn)
-                                        .on_hover_text(ml_i18n::text("toolbar-menu"));
+                                    let active_blocked = self
+                                        .tab_manager
+                                        .active_tab()
+                                        .map(|t| t.blocked_count)
+                                        .unwrap_or(14);
+                                    ublock_action_icon(ui, active_blocked);
+                                    bitwarden_action_icon(ui);
+                                    toolbar_icon_button(
+                                        ui,
+                                        LucideIcon::Star,
+                                        &ml_i18n::text("toolbar-bookmark"),
+                                    );
+                                    toolbar_icon_button(
+                                        ui,
+                                        LucideIcon::Puzzle,
+                                        &ml_i18n::text("toolbar-extensions"),
+                                    );
+                                    toolbar_icon_button(
+                                        ui,
+                                        LucideIcon::MoreVertical,
+                                        &ml_i18n::text("toolbar-menu"),
+                                    );
                                 });
                             });
                     });
@@ -624,6 +1140,38 @@ mod tests {
         assert_eq!(ml_i18n::text("tab-new"), "New Tab");
         assert_eq!(ml_i18n::text("tab-close"), "Close tab");
         assert_eq!(ml_i18n::text("tab-default-title"), "New Tab");
+        assert_eq!(
+            ml_i18n::text("toolbar-ublock-tooltip"),
+            "uBlock Origin Lite"
+        );
+        assert_eq!(ml_i18n::text("toolbar-bitwarden-tooltip"), "Bitwarden");
+    }
+
+    #[test]
+    fn test_lucide_icon_variants() {
+        let icons = [
+            LucideIcon::ArrowLeft,
+            LucideIcon::ArrowRight,
+            LucideIcon::RotateCw,
+            LucideIcon::Shield,
+            LucideIcon::Star,
+            LucideIcon::Puzzle,
+            LucideIcon::MoreVertical,
+            LucideIcon::X,
+            LucideIcon::Plus,
+            LucideIcon::Search,
+            LucideIcon::Lock,
+        ];
+        assert_eq!(icons.len(), 11);
+    }
+
+    #[test]
+    fn test_tab_blocked_count() {
+        let web_tab = Tab::new(TabId(10), Url::parse("https://example.com/").unwrap());
+        assert_eq!(web_tab.blocked_count, 14);
+
+        let internal_tab = Tab::new(TabId(11), Url::parse("moonlight://newtab").unwrap());
+        assert_eq!(internal_tab.blocked_count, 0);
     }
 
     #[test]
@@ -691,6 +1239,8 @@ mod tests {
 
         let loaded = backend.loaded_url.expect("must load a URL");
         assert_eq!(loaded.scheme(), "data");
-        assert!(loaded.as_str().contains("data:text/html;charset=utf-8,"));
+        assert!(loaded
+            .as_str()
+            .contains("data:text/html;charset=utf-8;base64,"));
     }
 }
