@@ -90,21 +90,11 @@ pub fn parse_internal_url(url: &Url) -> Option<InternalPage> {
 pub fn render_internal_page(page: &InternalPage) -> InternalPageResponse {
     let body = match page {
         InternalPage::NewTab => render_newtab_html(),
-        InternalPage::Settings => {
-            render_placeholder_page("Settings", "Browser preferences and configuration.")
-        }
-        InternalPage::Extensions => {
-            render_placeholder_page("Extensions", "Manage Manifest V3 Chrome extensions.")
-        }
-        InternalPage::History => {
-            render_placeholder_page("History", "Browsing history and recent sessions.")
-        }
-        InternalPage::Bookmarks => {
-            render_placeholder_page("Bookmarks", "Saved bookmarks and bookmarks bar.")
-        }
-        InternalPage::Downloads => {
-            render_placeholder_page("Downloads", "Active and completed downloads.")
-        }
+        InternalPage::Settings => render_settings_html(),
+        InternalPage::Extensions => render_extensions_html(),
+        InternalPage::History => render_history_html(),
+        InternalPage::Bookmarks => render_bookmarks_html(),
+        InternalPage::Downloads => render_downloads_html(),
         InternalPage::Error {
             title,
             description,
@@ -407,9 +397,716 @@ fn render_newtab_html() -> String {
         )
 }
 
-fn render_placeholder_page(title: &str, description: &str) -> String {
+fn render_settings_html() -> String {
+    let settings_title = ml_i18n::text("settings-title");
+    let nav_general = ml_i18n::text("settings-nav-general");
+    let nav_privacy = ml_i18n::text("settings-nav-privacy");
+    let nav_appearance = ml_i18n::text("settings-nav-appearance");
+    let nav_extensions = ml_i18n::text("settings-nav-extensions");
+    let nav_downloads = ml_i18n::text("settings-nav-downloads");
+    let nav_about = ml_i18n::text("settings-nav-about");
+
     format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title} - Moonlight</title><style>body {{ background: #0E1117; color: #E6E9F2; font-family: sans-serif; padding: 40px; }} .card {{ background: #161A23; border: 1px solid #2A3142; border-radius: 8px; padding: 24px; max-width: 680px; margin: 0 auto; }} h1 {{ font-size: 22px; margin-bottom: 8px; }} p {{ color: #94A3B8; font-size: 14px; }}</style></head><body><div class="card"><h1>{title}</h1><p>{description}</p></div></body></html>"#
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{settings_title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --s3: #1D2230;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+      --success: #4ADE80;
+      --moon: #C7A6FF;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+    }}
+    .sidebar {{
+      width: 240px;
+      background: var(--s1);
+      border-right: 1px solid var(--b);
+      padding: 24px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }}
+    .sidebar-header {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px 18px;
+      border-bottom: 1px solid var(--b);
+      margin-bottom: 12px;
+    }}
+    .sidebar-header span {{
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--fg);
+    }}
+    .nav-link {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }}
+    .nav-link:hover, .nav-link.active {{
+      background: var(--s2);
+      color: var(--fg);
+    }}
+    .main-content {{
+      flex: 1;
+      max-width: 800px;
+      padding: 36px 48px;
+      overflow-y: auto;
+    }}
+    .section-card {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 24px;
+    }}
+    .section-title {{
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      color: var(--fg);
+    }}
+    .setting-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--b);
+    }}
+    .setting-row:last-child {{ border-bottom: none; }}
+    .setting-info {{ display: flex; flex-direction: column; gap: 4px; }}
+    .setting-label {{ font-size: 14px; font-weight: 500; }}
+    .setting-subtext {{ font-size: 12px; color: var(--muted); }}
+    .btn {{
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--b);
+      background: var(--s2);
+      color: var(--fg);
+    }}
+    .btn:hover {{ border-color: var(--accent); }}
+    .btn-primary {{
+      background: #3B82F6;
+      border-color: #3B82F6;
+      color: #fff;
+    }}
+    .select {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      color: var(--fg);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+    }}
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C7A6FF" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <span>{settings_title}</span>
+    </div>
+    <a href="#general" class="nav-link active">{nav_general}</a>
+    <a href="#privacy" class="nav-link">{nav_privacy}</a>
+    <a href="#appearance" class="nav-link">{nav_appearance}</a>
+    <a href="moonlight://extensions" class="nav-link">{nav_extensions}</a>
+    <a href="#downloads" class="nav-link">{nav_downloads}</a>
+    <a href="#about" class="nav-link">{nav_about}</a>
+  </aside>
+  <main class="main-content">
+    <div class="section-card" id="general">
+      <h2 class="section-title">{nav_general}</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Default search engine</span>
+          <span class="setting-subtext">Used when typing search queries in the omnibox</span>
+        </div>
+        <select class="select">
+          <option selected>DuckDuckGo</option>
+          <option>Google</option>
+          <option>Bing</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">On startup</span>
+          <span class="setting-subtext">Choose what page opens when Moonlight starts</span>
+        </div>
+        <select class="select">
+          <option selected>Open the New Tab page</option>
+          <option>Continue where you left off</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section-card" id="privacy">
+      <h2 class="section-title">{nav_privacy}</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Built-in tracker blocker</span>
+          <span class="setting-subtext">Blocks known tracking scripts, ads, and fingerprinting domains</span>
+        </div>
+        <span style="color: var(--success); font-weight: 600; font-size: 13px;">Active</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Clear browsing data</span>
+          <span class="setting-subtext">Clear history, cache, cookies, and local data</span>
+        </div>
+        <a class="btn" href="moonlight://history">Manage history</a>
+      </div>
+    </div>
+
+    <div class="section-card" id="about">
+      <h2 class="section-title">{nav_about}</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Moonlight 0.1.0-alpha</span>
+          <span class="setting-subtext">Powered by Servo (0.1.x) · Manifest V3 Runtime · MPL-2.0</span>
+        </div>
+        <button class="btn btn-primary">Check for updates</button>
+      </div>
+    </div>
+  </main>
+</body>
+</html>"##
+    )
+}
+
+fn render_extensions_html() -> String {
+    let title = ml_i18n::text("extensions-title");
+    let subtitle = ml_i18n::text("extensions-subtitle");
+    let cws_btn = ml_i18n::text("extensions-cws-btn");
+    let dev_mode = ml_i18n::text("extensions-dev-mode");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+      --success: #4ADE80;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 960px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .title-group h1 {{ font-size: 24px; font-weight: 600; }}
+    .title-group .sub {{ font-size: 13px; color: var(--muted); margin-top: 2px; }}
+    .actions {{ display: flex; align-items: center; gap: 12px; }}
+    .btn {{
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      border: 1px solid var(--b);
+      background: var(--s2);
+      color: var(--fg);
+      cursor: pointer;
+    }}
+    .btn-primary {{
+      background: #3B82F6;
+      border-color: #3B82F6;
+      color: #fff;
+    }}
+    .card-grid {{
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }}
+    .ext-card {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }}
+    .ext-top {{ display: flex; justify-content: space-between; align-items: flex-start; }}
+    .ext-name {{ font-size: 16px; font-weight: 600; }}
+    .ext-meta {{ font-size: 12px; color: var(--muted); margin-top: 4px; }}
+    .badge-compat {{
+      background: rgba(74, 222, 128, 0.15);
+      border: 1px solid var(--success);
+      color: var(--success);
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 500;
+    }}
+    .ext-desc {{ font-size: 13px; color: var(--muted); line-height: 1.4; }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-group">
+      <h1>{title}</h1>
+      <div class="sub">{subtitle}</div>
+    </div>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://chromewebstore.google.com/">{cws_btn}</a>
+      <button class="btn">Install .crx file</button>
+      <span style="font-size: 13px; color: var(--muted);">{dev_mode}</span>
+    </div>
+  </div>
+
+  <div class="card-grid">
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">uBlock Origin Lite</div>
+          <div class="ext-meta">2026.11.1 · 12 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">Fast, lightweight, permission-less declarative content blocker for Manifest V3.</div>
+    </div>
+
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">Bitwarden</div>
+          <div class="ext-meta">2026.10.0 · 24 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">Secure open-source password manager for your browser and credentials.</div>
+    </div>
+
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">Dark Reader</div>
+          <div class="ext-meta">4.9.96 · 18 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">Dark mode for every website. Invert brightness and protect your eyes.</div>
+    </div>
+
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">Vimium</div>
+          <div class="ext-meta">2.1.2 · 8 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">The Hacker's Browser. Keyboard-only navigation and tabs control.</div>
+    </div>
+  </div>
+</body>
+</html>"##
+    )
+}
+
+fn render_history_html() -> String {
+    let title = ml_i18n::text("history-title");
+    let clear_btn = ml_i18n::text("history-clear-btn");
+    let search_placeholder = ml_i18n::text("history-search-placeholder");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+      --danger: #EF4444;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 860px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .header h1 {{ font-size: 24px; font-weight: 600; }}
+    .actions {{ display: flex; gap: 12px; }}
+    .search-box {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: var(--fg);
+      font-size: 13px;
+      width: 260px;
+    }}
+    .btn-danger {{
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }}
+    .history-group {{
+      margin-bottom: 24px;
+    }}
+    .group-header {{
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 12px;
+    }}
+    .history-card {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 10px;
+      overflow: hidden;
+    }}
+    .history-item {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--b);
+      text-decoration: none;
+      color: inherit;
+    }}
+    .history-item:last-child {{ border-bottom: none; }}
+    .history-item:hover {{ background: var(--s2); }}
+    .item-main {{ display: flex; align-items: center; gap: 12px; }}
+    .item-title {{ font-size: 14px; font-weight: 500; color: var(--fg); }}
+    .item-url {{ font-size: 12px; color: var(--muted); }}
+    .item-time {{ font-size: 12px; color: var(--muted); }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{title}</h1>
+    <div class="actions">
+      <input type="text" class="search-box" placeholder="{search_placeholder}" />
+      <button class="btn-danger">{clear_btn}</button>
+    </div>
+  </div>
+
+  <div class="history-group">
+    <div class="group-header">Recent sessions</div>
+    <div class="history-card">
+      <a class="history-item" href="https://servo.org/">
+        <div class="item-main">
+          <span class="item-title">Servo: The embeddable, lightweight browser engine</span>
+          <span class="item-url">servo.org</span>
+        </div>
+        <span class="item-time">Just now</span>
+      </a>
+      <a class="history-item" href="https://rust-lang.org/">
+        <div class="item-main">
+          <span class="item-title">Rust Programming Language</span>
+          <span class="item-url">rust-lang.org</span>
+        </div>
+        <span class="item-time">14:10</span>
+      </a>
+      <a class="history-item" href="https://github.com/kexlyu24/moonlight">
+        <div class="item-main">
+          <span class="item-title">kexlyu24/moonlight: A lightweight desktop web browser</span>
+          <span class="item-url">github.com</span>
+        </div>
+        <span class="item-time">11:05</span>
+      </a>
+    </div>
+  </div>
+</body>
+</html>"##
+    )
+}
+
+fn render_bookmarks_html() -> String {
+    let title = ml_i18n::text("bookmarks-title");
+    let add_btn = ml_i18n::text("bookmarks-add-btn");
+    let search_placeholder = ml_i18n::text("bookmarks-search-placeholder");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 860px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .header h1 {{ font-size: 24px; font-weight: 600; }}
+    .actions {{ display: flex; gap: 12px; }}
+    .search-box {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: var(--fg);
+      font-size: 13px;
+      width: 240px;
+    }}
+    .btn-primary {{
+      background: #3B82F6;
+      border: 1px solid #3B82F6;
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }}
+    .card-list {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      overflow: hidden;
+    }}
+    .bookmark-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--b);
+      text-decoration: none;
+      color: inherit;
+    }}
+    .bookmark-row:last-child {{ border-bottom: none; }}
+    .bookmark-row:hover {{ background: var(--s2); }}
+    .bm-info {{ display: flex; flex-direction: column; gap: 4px; }}
+    .bm-title {{ font-size: 14px; font-weight: 500; color: var(--fg); }}
+    .bm-url {{ font-size: 12px; color: var(--muted); }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{title}</h1>
+    <div class="actions">
+      <input type="text" class="search-box" placeholder="{search_placeholder}" />
+      <button class="btn-primary">{add_btn}</button>
+    </div>
+  </div>
+
+  <div class="card-list">
+    <a class="bookmark-row" href="https://github.com/">
+      <div class="bm-info">
+        <span class="bm-title">GitHub</span>
+        <span class="bm-url">https://github.com/</span>
+      </div>
+    </a>
+    <a class="bookmark-row" href="https://docs.rs/">
+      <div class="bm-info">
+        <span class="bm-title">docs.rs</span>
+        <span class="bm-url">https://docs.rs/</span>
+      </div>
+    </a>
+    <a class="bookmark-row" href="https://stackoverflow.com/">
+      <div class="bm-info">
+        <span class="bm-title">Stack Overflow</span>
+        <span class="bm-url">https://stackoverflow.com/</span>
+      </div>
+    </a>
+    <a class="bookmark-row" href="https://developer.mozilla.org/">
+      <div class="bm-info">
+        <span class="bm-title">MDN Web Docs</span>
+        <span class="bm-url">https://developer.mozilla.org/</span>
+      </div>
+    </a>
+  </div>
+</body>
+</html>"##
+    )
+}
+
+fn render_downloads_html() -> String {
+    let title = ml_i18n::text("downloads-title");
+    let clear_btn = ml_i18n::text("downloads-clear-btn");
+    let search_placeholder = ml_i18n::text("downloads-search-placeholder");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --success: #4ADE80;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 860px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .header h1 {{ font-size: 24px; font-weight: 600; }}
+    .actions {{ display: flex; gap: 12px; }}
+    .search-box {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: var(--fg);
+      font-size: 13px;
+      width: 240px;
+    }}
+    .btn {{
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      background: var(--s2);
+      border: 1px solid var(--b);
+      color: var(--fg);
+    }}
+    .card-list {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      overflow: hidden;
+    }}
+    .download-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--b);
+    }}
+    .download-row:last-child {{ border-bottom: none; }}
+    .dl-info {{ display: flex; flex-direction: column; gap: 4px; }}
+    .dl-name {{ font-size: 14px; font-weight: 600; color: var(--fg); }}
+    .dl-meta {{ font-size: 12px; color: var(--muted); }}
+    .dl-status {{ font-size: 12px; color: var(--success); font-weight: 500; }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{title}</h1>
+    <div class="actions">
+      <input type="text" class="search-box" placeholder="{search_placeholder}" />
+      <button class="btn">{clear_btn}</button>
+    </div>
+  </div>
+
+  <div class="card-list">
+    <div class="download-row">
+      <div class="dl-info">
+        <span class="dl-name">moonlight-v0.1.0-win64.zip</span>
+        <span class="dl-meta">14.2 MB · github.com</span>
+      </div>
+      <span class="dl-status">Completed</span>
+    </div>
+    <div class="download-row">
+      <div class="dl-info">
+        <span class="dl-name">ublock-origin-lite-2026.11.crx</span>
+        <span class="dl-meta">4.2 MB · chromewebstore.google.com</span>
+      </div>
+      <span class="dl-status">Completed</span>
+    </div>
+  </div>
+</body>
+</html>"##
     )
 }
 
@@ -466,6 +1163,35 @@ mod tests {
         assert!(resp.body.contains("1,428"));
         assert!(resp.body.contains("118 MB"));
         assert!(resp.body.contains("Zero telemetry transmitted"));
+    }
+
+    #[test]
+    fn test_render_all_internal_pages() {
+        let settings = render_internal_page(&InternalPage::Settings);
+        assert_eq!(settings.status, 200);
+        assert!(settings.body.contains("Settings"));
+        assert!(settings.body.contains("Default search engine"));
+
+        let extensions = render_internal_page(&InternalPage::Extensions);
+        assert_eq!(extensions.status, 200);
+        assert!(extensions.body.contains("Extensions"));
+        assert!(extensions.body.contains("uBlock Origin Lite"));
+        assert!(extensions.body.contains("Bitwarden"));
+
+        let history = render_internal_page(&InternalPage::History);
+        assert_eq!(history.status, 200);
+        assert!(history.body.contains("History"));
+        assert!(history.body.contains("Clear browsing data"));
+
+        let bookmarks = render_internal_page(&InternalPage::Bookmarks);
+        assert_eq!(bookmarks.status, 200);
+        assert!(bookmarks.body.contains("Bookmarks"));
+        assert!(bookmarks.body.contains("Add bookmark"));
+
+        let downloads = render_internal_page(&InternalPage::Downloads);
+        assert_eq!(downloads.status, 200);
+        assert!(downloads.body.contains("Downloads"));
+        assert!(downloads.body.contains("moonlight-v0.1.0-win64.zip"));
     }
 
     #[test]

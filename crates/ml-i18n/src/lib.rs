@@ -35,6 +35,26 @@ error-title = Unable to load page
 error-offline = Network offline or connection timed out
 error-cert = Security certificate invalid
 error-crash = Tab crashed unexpectedly
+settings-title = Settings
+settings-nav-general = General
+settings-nav-privacy = Privacy & Security
+settings-nav-appearance = Appearance
+settings-nav-extensions = Extensions
+settings-nav-downloads = Downloads
+settings-nav-about = About Moonlight
+history-title = History
+history-clear-btn = Clear browsing data
+history-search-placeholder = Search history
+bookmarks-title = Bookmarks
+bookmarks-add-btn = Add bookmark
+bookmarks-search-placeholder = Search bookmarks
+downloads-title = Downloads
+downloads-clear-btn = Clear all
+downloads-search-placeholder = Search downloads
+extensions-title = Extensions
+extensions-subtitle = Manifest V3 only
+extensions-cws-btn = Open Chrome Web Store
+extensions-dev-mode = Developer mode
 "#;
 
 thread_local! {
@@ -83,6 +103,11 @@ mod tests {
             text("omnibox-placeholder"),
             "Search DuckDuckGo or type a URL"
         );
+        assert_eq!(text("settings-title"), "Settings");
+        assert_eq!(text("history-title"), "History");
+        assert_eq!(text("bookmarks-title"), "Bookmarks");
+        assert_eq!(text("downloads-title"), "Downloads");
+        assert_eq!(text("extensions-title"), "Extensions");
     }
 
     #[test]

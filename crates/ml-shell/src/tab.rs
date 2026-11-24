@@ -38,11 +38,11 @@ impl Tab {
                 let page = url.host_str().unwrap_or(url.path().trim_start_matches('/'));
                 match page {
                     "newtab" => ml_i18n::text("newtab-title"),
-                    "settings" => "Settings".to_string(),
-                    "extensions" => "Extensions".to_string(),
-                    "history" => "History".to_string(),
-                    "bookmarks" => "Bookmarks".to_string(),
-                    "downloads" => "Downloads".to_string(),
+                    "settings" => ml_i18n::text("settings-title"),
+                    "extensions" => ml_i18n::text("extensions-title"),
+                    "history" => ml_i18n::text("history-title"),
+                    "bookmarks" => ml_i18n::text("bookmarks-title"),
+                    "downloads" => ml_i18n::text("downloads-title"),
                     other => format!("Moonlight: {other}"),
                 }
             }

@@ -405,10 +405,22 @@ pub struct BrowserApp<B: EngineBackend> {
     omnibox_text: String,
     omnibox_focused: bool,
     tab_manager: TabManager,
+    storage: ml_storage::StorageManager,
 }
 
 impl<B: EngineBackend> BrowserApp<B> {
     pub fn new(backend: B, proxy: EventLoopProxy<HostEvent>, initial_url: Url) -> Self {
+        let storage = ml_storage::StorageManager::in_memory()
+            .expect("in-memory profile storage must initialize");
+        Self::with_storage(backend, proxy, initial_url, storage)
+    }
+
+    pub fn with_storage(
+        backend: B,
+        proxy: EventLoopProxy<HostEvent>,
+        initial_url: Url,
+        storage: ml_storage::StorageManager,
+    ) -> Self {
         let egui_ctx = egui::Context::default();
 
         let mut visuals = egui::Visuals::dark();
@@ -434,7 +446,13 @@ impl<B: EngineBackend> BrowserApp<B> {
             omnibox_text,
             omnibox_focused: false,
             tab_manager,
+            storage,
         }
+    }
+
+    /// Read-only reference to profile storage.
+    pub fn storage(&self) -> &ml_storage::StorageManager {
+        &self.storage
     }
 
     /// Read-only reference to the tab manager.
@@ -452,6 +470,12 @@ impl<B: EngineBackend> BrowserApp<B> {
         if let Some(url) = resolve_omnibox_input(input) {
             self.omnibox_text = url.to_string();
             self.tab_manager.update_active_url(url.clone());
+            let title = self
+                .tab_manager
+                .active_tab()
+                .map(|t| t.title.clone())
+                .unwrap_or_default();
+            let _ = self.storage.record_visit(&url, &title);
             if let Err(e) = load_url_with_internal_pages(&mut self.backend, &url) {
                 warn!("failed to navigate: {e:?}");
             }
@@ -975,21 +999,41 @@ impl<B: EngineBackend> ApplicationHandler<HostEvent> for BrowserApp<B> {
                                         .unwrap_or(14);
                                     ublock_action_icon(ui, active_blocked);
                                     bitwarden_action_icon(ui);
-                                    toolbar_icon_button(
+                                    let bookmark_btn = toolbar_icon_button(
                                         ui,
                                         LucideIcon::Star,
                                         &ml_i18n::text("toolbar-bookmark"),
                                     );
-                                    toolbar_icon_button(
+                                    if bookmark_btn.clicked() {
+                                        if let Some(tab) = self.tab_manager.active_tab() {
+                                            let _ = self.storage.add_bookmark(
+                                                None,
+                                                &tab.title,
+                                                Some(&tab.url),
+                                            );
+                                        }
+                                    }
+                                    let ext_btn = toolbar_icon_button(
                                         ui,
                                         LucideIcon::Puzzle,
                                         &ml_i18n::text("toolbar-extensions"),
                                     );
-                                    toolbar_icon_button(
+                                    if ext_btn.clicked() {
+                                        if let Ok(ext_url) = Url::parse("moonlight://extensions") {
+                                            navigate_target = Some(ext_url.to_string());
+                                        }
+                                    }
+                                    let menu_btn = toolbar_icon_button(
                                         ui,
                                         LucideIcon::MoreVertical,
                                         &ml_i18n::text("toolbar-menu"),
                                     );
+                                    if menu_btn.clicked() {
+                                        if let Ok(settings_url) = Url::parse("moonlight://settings")
+                                        {
+                                            navigate_target = Some(settings_url.to_string());
+                                        }
+                                    }
                                 });
                             });
                     });
@@ -1046,6 +1090,12 @@ impl<B: EngineBackend> ApplicationHandler<HostEvent> for BrowserApp<B> {
                         if let Some(url) = resolve_omnibox_input(&target) {
                             self.omnibox_text = url.to_string();
                             self.tab_manager.update_active_url(url.clone());
+                            let title = self
+                                .tab_manager
+                                .active_tab()
+                                .map(|t| t.title.clone())
+                                .unwrap_or_default();
+                            let _ = self.storage.record_visit(&url, &title);
                             if let Err(e) = load_url_with_internal_pages(&mut self.backend, &url) {
                                 warn!("failed to navigate from omnibox: {e:?}");
                             }
@@ -1197,6 +1247,18 @@ mod tests {
 
         let settings = resolve_omnibox_input("moonlight://settings").expect("must resolve");
         assert_eq!(settings.as_str(), "moonlight://settings");
+
+        let history = resolve_omnibox_input("moonlight://history").expect("must resolve");
+        assert_eq!(history.as_str(), "moonlight://history");
+
+        let bookmarks = resolve_omnibox_input("moonlight://bookmarks").expect("must resolve");
+        assert_eq!(bookmarks.as_str(), "moonlight://bookmarks");
+
+        let downloads = resolve_omnibox_input("moonlight://downloads").expect("must resolve");
+        assert_eq!(downloads.as_str(), "moonlight://downloads");
+
+        let extensions = resolve_omnibox_input("moonlight://extensions").expect("must resolve");
+        assert_eq!(extensions.as_str(), "moonlight://extensions");
     }
 
     struct MockTestBackend {
