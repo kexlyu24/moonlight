@@ -51,6 +51,14 @@ glow = "0.16"
 fluent-bundle = "0.15"
 unic-langid = "0.9"
 rusqlite = { version = "0.37", features = ["bundled"] }
+prost = "0.13"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+rsa = { version = "0.9", features = ["sha2"] }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+sha2 = "0.10"
+pkcs8 = "0.10"
+rand = "0.8"
+tempfile = "3"
 
 # Internal workspace crates
 ml-shell = { path = "crates/ml-shell" }

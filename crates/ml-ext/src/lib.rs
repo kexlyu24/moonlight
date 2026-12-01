@@ -1,5 +1,8 @@
 //! Manifest V3 Chrome extension runtime, packaging, and lifecycle management.
 
+pub mod crx;
+pub use crx::*;
+
 pub mod match_pattern;
 pub use match_pattern::*;
 
@@ -10,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Errors occurring during manifest parsing and validation.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManifestError {
     JsonError(String),
     UnsupportedVersion(u32),
