@@ -15,10 +15,12 @@ use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use pkcs8::DecodePublicKey;
 use prost::Message;
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey as RsaVerifyingKey};
-use rsa::signature::Verifier;
+use rsa::signature::hazmat::PrehashVerifier;
+use rsa::traits::PublicKeyParts;
 use rsa::RsaPublicKey;
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::collections::HashSet;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
@@ -38,6 +40,15 @@ const CRX_ID_BYTE_LEN: usize = 16;
 
 /// Size of the fixed CRX3 preamble: 4-byte magic + 4-byte version + 4-byte header length.
 const CRX3_PREAMBLE_LEN: usize = 12;
+
+/// Minimum RSA modulus size in bytes (2048 bits, matching Chromium's CRX3 verifier).
+const MIN_RSA_MODULUS_BYTES: usize = 256;
+
+/// Maximum RSA modulus size in bytes (8192 bits) to bound verification CPU cost.
+const MAX_RSA_MODULUS_BYTES: usize = 1024;
+
+/// Maximum number of signature proofs allowed in a single CRX3 header.
+const MAX_PROOFS_PER_HEADER: usize = 32;
 
 /// Hard safety limits enforced during CRX3 verification and ZIP extraction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,16 +248,26 @@ impl CrxVerifier {
             .try_into()
             .map_err(|_| CrxError::InvalidCrxIdLength(raw_crx_id.len()))?;
 
+        let total_proofs = header
+            .sha256_with_rsa
+            .len()
+            .saturating_add(header.sha256_with_ecdsa.len());
+        if total_proofs > MAX_PROOFS_PER_HEADER {
+            return Err(CrxError::ArchiveLimitExceeded(format!(
+                "CRX3 header contains {total_proofs} signature proofs (limit {MAX_PROOFS_PER_HEADER})"
+            )));
+        }
+
         let signed_len_u32 = u32::try_from(signed_header_data.len())
             .map_err(|_| CrxError::HeaderTooLarge(u32::MAX))?;
 
-        let mut signed_payload = Vec::with_capacity(
-            CRX3_SIGNED_DATA_PREFIX.len() + 4 + signed_header_data.len() + zip_bytes.len(),
-        );
-        signed_payload.extend_from_slice(CRX3_SIGNED_DATA_PREFIX);
-        signed_payload.extend_from_slice(&signed_len_u32.to_le_bytes());
-        signed_payload.extend_from_slice(signed_header_data);
-        signed_payload.extend_from_slice(zip_bytes);
+        // Compute the SHA-256 digest incrementally once without copying `zip_bytes`.
+        let mut hasher = Sha256::new();
+        hasher.update(CRX3_SIGNED_DATA_PREFIX);
+        hasher.update(signed_len_u32.to_le_bytes());
+        hasher.update(signed_header_data);
+        hasher.update(zip_bytes);
+        let payload_digest = hasher.finalize();
 
         let mut verified_matching_key = false;
 
@@ -254,7 +275,7 @@ impl CrxVerifier {
             if let (Some(pk), Some(sig)) = (proof.public_key.as_deref(), proof.signature.as_deref())
             {
                 let (derived_id, _) = derive_extension_id(pk);
-                if derived_id == crx_id && verify_rsa_proof(pk, sig, &signed_payload) {
+                if derived_id == crx_id && verify_rsa_proof(pk, sig, &payload_digest) {
                     verified_matching_key = true;
                     break;
                 }
@@ -267,7 +288,7 @@ impl CrxVerifier {
                     (proof.public_key.as_deref(), proof.signature.as_deref())
                 {
                     let (derived_id, _) = derive_extension_id(pk);
-                    if derived_id == crx_id && verify_ecdsa_proof(pk, sig, &signed_payload) {
+                    if derived_id == crx_id && verify_ecdsa_proof(pk, sig, &payload_digest) {
                         verified_matching_key = true;
                         break;
                     }
@@ -297,21 +318,27 @@ impl CrxVerifier {
     }
 }
 
-fn verify_rsa_proof(public_key_der: &[u8], signature_bytes: &[u8], signed_payload: &[u8]) -> bool {
+fn verify_rsa_proof(public_key_der: &[u8], signature_bytes: &[u8], payload_digest: &[u8]) -> bool {
     let Ok(public_key) = RsaPublicKey::from_public_key_der(public_key_der) else {
         return false;
     };
+    let modulus_bytes = public_key.size();
+    if !(MIN_RSA_MODULUS_BYTES..=MAX_RSA_MODULUS_BYTES).contains(&modulus_bytes) {
+        return false;
+    }
     let Ok(signature) = RsaSignature::try_from(signature_bytes) else {
         return false;
     };
     let verifying_key = RsaVerifyingKey::<Sha256>::new(public_key);
-    verifying_key.verify(signed_payload, &signature).is_ok()
+    verifying_key
+        .verify_prehash(payload_digest, &signature)
+        .is_ok()
 }
 
 fn verify_ecdsa_proof(
     public_key_der: &[u8],
     signature_bytes: &[u8],
-    signed_payload: &[u8],
+    payload_digest: &[u8],
 ) -> bool {
     let Ok(verifying_key) = P256VerifyingKey::from_public_key_der(public_key_der) else {
         return false;
@@ -319,11 +346,43 @@ fn verify_ecdsa_proof(
     let Ok(signature) = P256Signature::from_der(signature_bytes) else {
         return false;
     };
-    verifying_key.verify(signed_payload, &signature).is_ok()
+    verifying_key
+        .verify_prehash(payload_digest, &signature)
+        .is_ok()
+}
+
+fn is_windows_reserved_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or("");
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 /// Validate and normalize a ZIP entry path, rejecting traversal, absolute paths,
-/// backslashes, Windows drive prefixes, and NUL bytes.
+/// backslashes, Windows drive prefixes, reserved DOS device names, trailing dots/spaces,
+/// and NUL bytes.
 pub fn sanitize_zip_entry_path(raw_name: &str) -> Result<PathBuf, CrxError> {
     if raw_name.is_empty()
         || raw_name.contains('\0')
@@ -345,7 +404,12 @@ pub fn sanitize_zip_entry_path(raw_name: &str) -> Result<PathBuf, CrxError> {
                 let Some(seg_str) = seg.to_str() else {
                     return Err(CrxError::UnsafeZipPath(raw_name.to_string()));
                 };
-                if seg_str.is_empty() || seg_str.contains(':') {
+                if seg_str.is_empty()
+                    || seg_str.contains(':')
+                    || seg_str.ends_with('.')
+                    || seg_str.ends_with(' ')
+                    || is_windows_reserved_name(seg_str)
+                {
                     return Err(CrxError::UnsafeZipPath(raw_name.to_string()));
                 }
                 clean.push(seg_str);
@@ -364,8 +428,47 @@ pub fn sanitize_zip_entry_path(raw_name: &str) -> Result<PathBuf, CrxError> {
     Ok(clean)
 }
 
-/// Safely unpack a cryptographically verified CRX3 package into `dest_dir` and validate its
-/// `manifest.json` as Manifest V3.
+/// Rollback guard that removes all extracted artifacts if unpacking or validation fails.
+struct CleanupGuard<'a> {
+    dest_dir: &'a Path,
+    created_dest_dir: bool,
+    armed: bool,
+}
+
+impl<'a> CleanupGuard<'a> {
+    fn new(dest_dir: &'a Path, created_dest_dir: bool) -> Self {
+        Self {
+            dest_dir,
+            created_dest_dir,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CleanupGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if self.created_dest_dir {
+            let _ = fs::remove_dir_all(self.dest_dir);
+        } else if let Ok(entries) = fs::read_dir(self.dest_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let _ = fs::remove_file(&path);
+                let _ = fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
+/// Safely unpack a cryptographically verified CRX3 package into a fresh or empty `dest_dir`
+/// and validate its exact-case `manifest.json` as Manifest V3. Any error rolls back all
+/// extracted files cleanly.
 pub fn unpack_verified_crx(
     verified: &VerifiedCrx<'_>,
     dest_dir: &Path,
@@ -386,10 +489,30 @@ pub fn unpack_verified_crx(
         .validate_header_consistency()
         .map_err(|e| CrxError::ZipError(e.to_string()))?;
 
-    fs::create_dir_all(dest_dir).map_err(|e| CrxError::Io(e.to_string()))?;
+    let created_dest_dir = if dest_dir.exists() {
+        if !dest_dir.is_dir() {
+            return Err(CrxError::Io(
+                "destination path exists and is not a directory".to_string(),
+            ));
+        }
+        let mut iter = fs::read_dir(dest_dir).map_err(|e| CrxError::Io(e.to_string()))?;
+        if iter.next().is_some() {
+            return Err(CrxError::Io(
+                "destination directory must be empty before unpacking".to_string(),
+            ));
+        }
+        false
+    } else {
+        fs::create_dir_all(dest_dir).map_err(|e| CrxError::Io(e.to_string()))?;
+        true
+    };
+
+    let mut guard = CleanupGuard::new(dest_dir, created_dest_dir);
 
     let mut files_extracted: usize = 0;
     let mut total_bytes: u64 = 0;
+    let mut seen_case_folded: HashSet<String> = HashSet::with_capacity(archive.len());
+    let mut has_exact_manifest = false;
 
     for idx in 0..archive.len() {
         let entry = archive
@@ -408,11 +531,20 @@ pub fn unpack_verified_crx(
         }
 
         let rel_path = sanitize_zip_entry_path(&raw_name)?;
+        let folded_key = rel_path.to_string_lossy().to_ascii_lowercase();
+        if !seen_case_folded.insert(folded_key) {
+            return Err(CrxError::UnsafeZipPath(raw_name));
+        }
+
         let out_path = dest_dir.join(&rel_path);
 
         if entry.is_dir() {
             fs::create_dir_all(&out_path).map_err(|e| CrxError::Io(e.to_string()))?;
             continue;
+        }
+
+        if rel_path == Path::new("manifest.json") {
+            has_exact_manifest = true;
         }
 
         files_extracted = files_extracted
@@ -432,13 +564,16 @@ pub fn unpack_verified_crx(
         let remaining_total = limits.max_total_bytes.saturating_sub(total_bytes);
         let max_for_file = limits.max_file_bytes.min(remaining_total);
 
-        let mut out_file = fs::File::create(&out_path).map_err(|e| CrxError::Io(e.to_string()))?;
+        let mut out_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&out_path)
+            .map_err(|e| CrxError::Io(e.to_string()))?;
         let mut limited_reader = entry.take(max_for_file.saturating_add(1));
         let written = io::copy(&mut limited_reader, &mut out_file)
             .map_err(|e| CrxError::Io(e.to_string()))?;
 
         if written > max_for_file {
-            let _ = fs::remove_file(&out_path);
             return Err(CrxError::ArchiveLimitExceeded(format!(
                 "entry '{raw_name}' exceeds uncompressed size limit"
             )));
@@ -449,13 +584,16 @@ pub fn unpack_verified_crx(
         })?;
     }
 
-    let manifest_path = dest_dir.join("manifest.json");
-    if !manifest_path.is_file() {
+    if !has_exact_manifest {
         return Err(CrxError::MissingManifest);
     }
+
+    let manifest_path = dest_dir.join("manifest.json");
     let manifest_raw =
         fs::read_to_string(&manifest_path).map_err(|e| CrxError::Io(e.to_string()))?;
     let manifest = parse_manifest(&manifest_raw)?;
+
+    guard.disarm();
 
     Ok(UnpackedExtension {
         extension_id: verified.extension_id.clone(),
@@ -886,7 +1024,7 @@ mod tests {
             Err(CrxError::MissingManifest)
         );
 
-        // Manifest V2 rejected
+        // Manifest V2 rejected (and partial manifest.json cleaned up on failure)
         let zip_mv2 = build_zip(&[("manifest.json", INVALID_MV2_MANIFEST.as_bytes())]);
         let (crx_mv2, id2) = make_ecdsa_crx3(&zip_mv2, 902);
         let verified2 = CrxVerifier::verify(&crx_mv2, Some(&id2)).expect("valid signature");
@@ -896,6 +1034,147 @@ mod tests {
             Err(CrxError::InvalidManifest(
                 ManifestError::UnsupportedVersion(2)
             ))
+        );
+        assert!(
+            !dir2.path().join("manifest.json").exists(),
+            "failed unpack must roll back extracted files"
+        );
+    }
+
+    #[test]
+    fn test_reject_weak_rsa_1024_key() {
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
+        let mut rng = StdRng::seed_from_u64(1001);
+        let weak_key = RsaPrivateKey::new(&mut rng, 1024).expect("generate 1024-bit RSA key");
+        let spki_der = weak_key
+            .to_public_key()
+            .to_public_key_der()
+            .expect("encode weak RSA SPKI DER")
+            .as_bytes()
+            .to_vec();
+        let (crx_id, _) = derive_extension_id(&spki_der);
+
+        let signed_header_data = SignedData {
+            crx_id: Some(crx_id.to_vec()),
+        }
+        .encode_to_vec();
+        let signed_payload = build_signed_payload(&signed_header_data, &zip_bytes);
+        let signing_key = RsaSigningKey::<Sha256>::new(weak_key);
+        let sig = signing_key.sign(&signed_payload).to_bytes().to_vec();
+
+        let header = CrxFileHeader {
+            sha256_with_rsa: vec![AsymmetricKeyProof {
+                public_key: Some(spki_der),
+                signature: Some(sig),
+            }],
+            sha256_with_ecdsa: Vec::new(),
+            signed_header_data: Some(signed_header_data),
+        };
+        let crx = assemble_crx3(&header, &zip_bytes);
+
+        assert_eq!(
+            CrxVerifier::verify(&crx, None),
+            Err(CrxError::NoValidSignature)
+        );
+    }
+
+    #[test]
+    fn test_reject_too_many_proofs() {
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
+        let signed_header_data = SignedData {
+            crx_id: Some(vec![0u8; 16]),
+        }
+        .encode_to_vec();
+        let header = CrxFileHeader {
+            sha256_with_rsa: vec![
+                AsymmetricKeyProof {
+                    public_key: Some(vec![1u8; 4]),
+                    signature: Some(vec![2u8; 4]),
+                };
+                MAX_PROOFS_PER_HEADER + 1
+            ],
+            sha256_with_ecdsa: Vec::new(),
+            signed_header_data: Some(signed_header_data),
+        };
+        let crx = assemble_crx3(&header, &zip_bytes);
+
+        assert!(matches!(
+            CrxVerifier::verify(&crx, None),
+            Err(CrxError::ArchiveLimitExceeded(_))
+        ));
+    }
+
+    #[test]
+    fn test_reject_windows_reserved_names_and_trailing_dots() {
+        let bad_names = [
+            "CON",
+            "aux.js",
+            "dir/NUL.txt",
+            "com1",
+            "LPT9.json",
+            "manifest.json.",
+            "script.js ",
+        ];
+        for name in bad_names {
+            assert!(
+                matches!(
+                    sanitize_zip_entry_path(name),
+                    Err(CrxError::UnsafeZipPath(_))
+                ),
+                "Windows-unsafe path '{name}' must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_reject_case_colliding_entries_and_uppercase_manifest() {
+        // Case-colliding duplicate entries
+        let colliding_zip = build_zip(&[
+            ("manifest.json", VALID_MV3_MANIFEST.as_bytes()),
+            ("Manifest.json", INVALID_MV2_MANIFEST.as_bytes()),
+        ]);
+        let (crx1, id1) = make_ecdsa_crx3(&colliding_zip, 1101);
+        let verified1 = CrxVerifier::verify(&crx1, Some(&id1)).expect("valid signature");
+        let dir1 = tempdir().expect("create tempdir");
+        assert!(matches!(
+            unpack_verified_crx(&verified1, dir1.path(), &UnpackLimits::default()),
+            Err(CrxError::UnsafeZipPath(_))
+        ));
+        assert!(
+            fs::read_dir(dir1.path())
+                .expect("read tempdir")
+                .next()
+                .is_none(),
+            "colliding unpack must roll back cleanly"
+        );
+
+        // Uppercase MANIFEST.JSON must not satisfy exact-case manifest.json requirement
+        let upper_zip = build_zip(&[("MANIFEST.JSON", VALID_MV3_MANIFEST.as_bytes())]);
+        let (crx2, id2) = make_ecdsa_crx3(&upper_zip, 1102);
+        let verified2 = CrxVerifier::verify(&crx2, Some(&id2)).expect("valid signature");
+        let dir2 = tempdir().expect("create tempdir");
+        assert_eq!(
+            unpack_verified_crx(&verified2, dir2.path(), &UnpackLimits::default()),
+            Err(CrxError::MissingManifest)
+        );
+    }
+
+    #[test]
+    fn test_reject_non_empty_dest_dir() {
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
+        let (crx_bytes, ext_id) = make_ecdsa_crx3(&zip_bytes, 1201);
+        let verified = CrxVerifier::verify(&crx_bytes, Some(&ext_id)).expect("valid signature");
+
+        let dir = tempdir().expect("create tempdir");
+        fs::write(dir.path().join("stale.txt"), b"stale").expect("write stale file");
+
+        assert!(matches!(
+            unpack_verified_crx(&verified, dir.path(), &UnpackLimits::default()),
+            Err(CrxError::Io(_))
+        ));
+        assert!(
+            dir.path().join("stale.txt").exists(),
+            "pre-existing files in rejected non-empty dir must remain untouched"
         );
     }
 }
