@@ -493,16 +493,13 @@ mod tests {
         "version": "1.0.0"
     }"#;
 
-    fn build_zip(entries: &[(&str, &[u8], Option<u32>)]) -> Vec<u8> {
+    fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());
         {
             let mut writer = ZipWriter::new(&mut buf);
-            for (name, data, unix_mode) in entries {
-                let mut opts =
+            for (name, data) in entries {
+                let opts =
                     SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-                if let Some(mode) = unix_mode {
-                    opts = opts.unix_permissions(*mode);
-                }
                 writer
                     .start_file(*name, opts)
                     .expect("start zip file entry");
@@ -600,8 +597,8 @@ mod tests {
     #[test]
     fn test_verify_and_unpack_valid_rsa_crx3() {
         let zip_bytes = build_zip(&[
-            ("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None),
-            ("bg/worker.js", b"console.log('ok');", None),
+            ("manifest.json", VALID_MV3_MANIFEST.as_bytes()),
+            ("bg/worker.js", b"console.log('ok');"),
         ]);
         let (crx_bytes, expected_id) = make_rsa_crx3(&zip_bytes, 101);
 
@@ -625,7 +622,7 @@ mod tests {
 
     #[test]
     fn test_verify_and_unpack_valid_ecdsa_p256_crx3() {
-        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None)]);
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
         let (crx_bytes, expected_id) = make_ecdsa_crx3(&zip_bytes, 202);
 
         let verified = CrxVerifier::verify(&crx_bytes, Some(&expected_id))
@@ -693,7 +690,7 @@ mod tests {
 
     #[test]
     fn test_reject_tampered_zip_payload() {
-        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None)]);
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
         let (mut crx_bytes, ext_id) = make_ecdsa_crx3(&zip_bytes, 303);
 
         // Flip 1 bit in the ZIP payload after signing
@@ -708,7 +705,7 @@ mod tests {
 
     #[test]
     fn test_reject_key_id_substitution_attack() {
-        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None)]);
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
         let mut rng_a = StdRng::seed_from_u64(401);
         let mut rng_b = StdRng::seed_from_u64(402);
         let key_a = P256SigningKey::random(&mut rng_a);
@@ -754,7 +751,7 @@ mod tests {
 
     #[test]
     fn test_reject_expected_extension_id_mismatch() {
-        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None)]);
+        let zip_bytes = build_zip(&[("manifest.json", VALID_MV3_MANIFEST.as_bytes())]);
         let (crx_bytes, actual_id) = make_ecdsa_crx3(&zip_bytes, 505);
         let wrong_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         assert_ne!(actual_id, wrong_id);
@@ -791,8 +788,8 @@ mod tests {
         }
 
         let zip_bytes = build_zip(&[
-            ("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None),
-            ("../escape.js", b"alert(1)", None),
+            ("manifest.json", VALID_MV3_MANIFEST.as_bytes()),
+            ("../escape.js", b"alert(1)"),
         ]);
         let (crx_bytes, ext_id) = make_ecdsa_crx3(&zip_bytes, 606);
         let verified = CrxVerifier::verify(&crx_bytes, Some(&ext_id)).expect("valid signature");
@@ -807,10 +804,22 @@ mod tests {
 
     #[test]
     fn test_reject_zip_symlink() {
-        let zip_bytes = build_zip(&[
-            ("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None),
-            ("link.js", b"/etc/passwd", Some(0o120777)),
-        ]);
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            writer
+                .start_file("manifest.json", opts)
+                .expect("start manifest");
+            writer
+                .write_all(VALID_MV3_MANIFEST.as_bytes())
+                .expect("write manifest");
+            writer
+                .add_symlink("link.js", "/etc/passwd", SimpleFileOptions::default())
+                .expect("add symlink entry");
+            writer.finish().expect("finish zip archive");
+        }
+        let zip_bytes = buf.into_inner();
         let (crx_bytes, ext_id) = make_ecdsa_crx3(&zip_bytes, 707);
         let verified = CrxVerifier::verify(&crx_bytes, Some(&ext_id)).expect("valid signature");
 
@@ -824,8 +833,8 @@ mod tests {
     fn test_reject_zip_bomb_file_and_total_and_count_limits() {
         let big_payload = vec![b'A'; 4096];
         let zip_bytes = build_zip(&[
-            ("manifest.json", VALID_MV3_MANIFEST.as_bytes(), None),
-            ("big.txt", &big_payload, None),
+            ("manifest.json", VALID_MV3_MANIFEST.as_bytes()),
+            ("big.txt", &big_payload),
         ]);
         let (crx_bytes, ext_id) = make_ecdsa_crx3(&zip_bytes, 808);
         let verified = CrxVerifier::verify(&crx_bytes, Some(&ext_id)).expect("valid signature");
@@ -868,7 +877,7 @@ mod tests {
     #[test]
     fn test_reject_missing_manifest_and_manifest_v2() {
         // Missing manifest.json
-        let zip_no_manifest = build_zip(&[("index.js", b"console.log(1);", None)]);
+        let zip_no_manifest = build_zip(&[("index.js", b"console.log(1);")]);
         let (crx_no_manifest, id1) = make_ecdsa_crx3(&zip_no_manifest, 901);
         let verified1 = CrxVerifier::verify(&crx_no_manifest, Some(&id1)).expect("valid signature");
         let dir1 = tempdir().expect("create tempdir");
@@ -878,7 +887,7 @@ mod tests {
         );
 
         // Manifest V2 rejected
-        let zip_mv2 = build_zip(&[("manifest.json", INVALID_MV2_MANIFEST.as_bytes(), None)]);
+        let zip_mv2 = build_zip(&[("manifest.json", INVALID_MV2_MANIFEST.as_bytes())]);
         let (crx_mv2, id2) = make_ecdsa_crx3(&zip_mv2, 902);
         let verified2 = CrxVerifier::verify(&crx_mv2, Some(&id2)).expect("valid signature");
         let dir2 = tempdir().expect("create tempdir");
