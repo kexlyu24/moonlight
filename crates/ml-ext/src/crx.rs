@@ -382,6 +382,10 @@ pub fn unpack_verified_crx(
         )));
     }
 
+    archive
+        .validate_header_consistency()
+        .map_err(|e| CrxError::ZipError(e.to_string()))?;
+
     fs::create_dir_all(dest_dir).map_err(|e| CrxError::Io(e.to_string()))?;
 
     let mut files_extracted: usize = 0;
@@ -391,7 +395,10 @@ pub fn unpack_verified_crx(
         let entry = archive
             .by_index(idx)
             .map_err(|e| CrxError::ZipError(e.to_string()))?;
-        let raw_name = entry.name().to_string();
+        let raw_name = entry
+            .name()
+            .map_err(|e| CrxError::ZipError(e.to_string()))?
+            .into_owned();
 
         let is_unix_symlink = entry
             .unix_mode()
