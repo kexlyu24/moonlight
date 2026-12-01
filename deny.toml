@@ -10,6 +10,7 @@ ignore = [
     "RUSTSEC-2026-0387", # crypto-bigint: timing variability (via servo)
     "RUSTSEC-2026-0459", # libsqlite3-sys: CVE-2026-119375 (via servo-storage)
     "RUSTSEC-2026-0594", # cookie: nonce repeat on fork (via servo)
+    "RUSTSEC-2026-0620", # curve25519-dalek: AVX-512 nightly-only bug; x25519-dalek & stable unaffected (via servo-script)
 ]
 
 [licenses]

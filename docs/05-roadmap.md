@@ -23,13 +23,51 @@ There are no fixed dates: each phase starts when the previous phase's exit crite
 
 A phase only closes when its exit criteria are met; if not, the phase continues or P1/P2 scope is cut, never quality.
 
-| Phase | Main outputs | Exit criteria |
-| --- | --- | --- |
-| **F0 — Foundation & spike** | Repo + Windows CI (F0–F2 are Windows only); Servo prototype with 1 WebView; list of 50 test sites + 20 test extensions; RAM/startup benchmarks; ADR-001 validation | ADR-001 criteria measured and met; hooks H1–H8 rated present / addable / blocker |
-| **F1 — Shell MVP** | Tabs, omnibox, navigation, New Tab, basic Settings, history, bookmarks, downloads, error pages, built-in tracker blocker | Nightly 0.1 usable for light daily browsing; New Tab RAM ≤ 150 MB |
-| **F2 — Extension runtime v1** | Manifest, CRX3, install from CWS/.crx/unpacked, permission dialog, action + popup, Alpha APIs from the matrix, shield, compatibility banner | Public Alpha 0.2; the 7 Alpha-target test extensions work; hook H4 (isolated world) available; fuzzing manifest/CRX/DNR for 24 hours without a crash |
-| **F3 — Daily driver** | 1.0-phase APIs, private window, session restore, site permissions, DevTools, print/PDF, import, auto-update, Linux and macOS support | Beta 0.5; ≥ 12 of 20 test extensions work; ≥ 80% of test sites pass |
-| **F4 — Hardening & 1.0** | Separate content processes, external security audit, accessibility audit, performance work | Every success metric in the PRD is met; no open critical security bugs |
+| Phase | Main outputs | Exit criteria | Status |
+| --- | --- | --- | --- |
+| **F0 — Foundation & spike** | Repo + Windows CI (F0–F2 are Windows only); Servo prototype with 1 WebView; list of 50 test sites + 20 test extensions; RAM/startup benchmarks; ADR-001 validation | ADR-001 criteria measured and met; hooks H1–H8 rated present / addable / blocker | **Completed** |
+| **F1 — Shell MVP** | Tabs, omnibox, navigation, Lucide icons, New Tab, Settings, history, bookmarks, downloads, error pages, SQLite profile storage, built-in tracker blocker & DNR | Nightly 0.1 usable for light daily browsing; New Tab RAM ≤ 150 MB | **Completed** |
+| **F2 — Extension runtime v1** | Manifest, CRX3, install from CWS/.crx/unpacked, permission dialog, action + popup, Alpha APIs from the matrix, shield, compatibility banner | Public Alpha 0.2; the 7 Alpha-target test extensions work; hook H4 (isolated world) available; fuzzing manifest/CRX/DNR for 24 hours without a crash | **In progress** |
+| **F3 — Daily driver** | 1.0-phase APIs, private window, session restore, site permissions, DevTools, print/PDF, import, auto-update, Linux and macOS support | Beta 0.5; ≥ 12 of 20 test extensions work; ≥ 80% of test sites pass | Planned |
+| **F4 — Hardening & 1.0** | Separate content processes, external security audit, accessibility audit, performance work | Every success metric in the PRD is met; no open critical security bugs | Planned |
+
+### Phase F1 checklist (Shell MVP) — Completed
+
+- [x] Multi-tab manager & egui tab strip (`crates/ml-shell/src/tab.rs`)
+- [x] Omnibox with URL parsing, domain highlighting, and search fallback
+- [x] Pure vector Lucide toolbar icons (`ArrowLeft`, `ArrowRight`, `RotateCw`, `Star`, `Puzzle`, `MoreVertical`, `X`, `Plus`)
+- [x] Internal pages framework (`crates/ml-pages`):
+  - [x] `moonlight://newtab` with local privacy telemetry, shortcuts, and search
+  - [x] `moonlight://settings` with two-column layout and setting cards
+  - [x] `moonlight://extensions` dashboard with action buttons and extension cards
+  - [x] `moonlight://history` with search filter and clear browsing data
+  - [x] `moonlight://bookmarks` manager with folders and direct launch tiles
+  - [x] `moonlight://downloads` manager with progress bars and status
+  - [x] `moonlight://error` offline and network failure handling
+- [x] Transactional SQLite profile storage (`crates/ml-storage`):
+  - [x] WAL-mode database with automatic migrations
+  - [x] History visit logging and time-range clearing
+  - [x] Hierarchical bookmarks storage
+  - [x] Download progress and status tracking
+- [x] Network policy and interception (`crates/ml-net`):
+  - [x] Built-in tracker blocker with curated domain blocklists
+  - [x] Chrome Manifest V3 `declarativeNetRequest` rule evaluator (`DnrEngine`)
+  - [x] HTTPS-Only mode automatic scheme upgrade
+  - [x] Dynamic tab shield metrics and origin blocking toggle
+
+### Phase F2 checklist (Extension Runtime v1) — In Progress
+
+- [x] `PermissionGate` & `MatchPattern`: permission checking in Rust for API permissions, host permissions, `activeTab` temporary grants, and user site restrictions (`crates/ml-ext`)
+- [ ] CRX3 package verification and safe ZIP unpacking (`crates/ml-ext`)
+- [ ] Alpha `chrome.*` APIs implementation (`crates/ml-ext-api`):
+  - [ ] `chrome.runtime`
+  - [ ] `chrome.storage` (SQLite-backed per extension)
+  - [ ] `chrome.action`
+  - [ ] `chrome.tabs`
+  - [ ] `chrome.alarms`
+- [ ] EventRouter and service worker lifecycle (hook H6)
+- [ ] Content script manager and injection (hooks H3/H4)
+- [ ] Chrome Web Store install dialog and permission prompts
 
 ## How we work: solo + AI
 

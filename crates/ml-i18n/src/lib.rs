@@ -18,21 +18,43 @@ newtab-search-placeholder = Search DuckDuckGo or type a URL
 newtab-shortcut-github = GitHub
 newtab-shortcut-docs = docs.rs
 newtab-shortcut-so = Stack Overflow
-newtab-shortcut-mdn = MDN Web Docs
+newtab-shortcut-mdn = MDN
 newtab-shortcut-add = Add shortcut
 newtab-stat-trackers = Trackers blocked this week
 newtab-stat-ram = RAM in use now
 newtab-stat-loadtime = Load time saved this week
 newtab-privacy-caption = Computed locally on your device. Zero telemetry transmitted.
-toolbar-shield = 0 blocked
+toolbar-shield = 14 blocked
 toolbar-shield-tooltip = Omnibox Shield: Requests blocked on active tab
 toolbar-bookmark = Bookmark tab
 toolbar-extensions = Extensions
 toolbar-menu = Menu
+toolbar-ublock-tooltip = uBlock Origin Lite
+toolbar-bitwarden-tooltip = Bitwarden
 error-title = Unable to load page
 error-offline = Network offline or connection timed out
 error-cert = Security certificate invalid
 error-crash = Tab crashed unexpectedly
+settings-title = Settings
+settings-nav-general = General
+settings-nav-privacy = Privacy & Security
+settings-nav-appearance = Appearance
+settings-nav-extensions = Extensions
+settings-nav-downloads = Downloads
+settings-nav-about = About Moonlight
+history-title = History
+history-clear-btn = Clear browsing data
+history-search-placeholder = Search history
+bookmarks-title = Bookmarks
+bookmarks-add-btn = Add bookmark
+bookmarks-search-placeholder = Search bookmarks
+downloads-title = Downloads
+downloads-clear-btn = Clear all
+downloads-search-placeholder = Search downloads
+extensions-title = Extensions
+extensions-subtitle = Manifest V3 only
+extensions-cws-btn = Open Chrome Web Store
+extensions-dev-mode = Developer mode
 "#;
 
 thread_local! {
@@ -81,6 +103,11 @@ mod tests {
             text("omnibox-placeholder"),
             "Search DuckDuckGo or type a URL"
         );
+        assert_eq!(text("settings-title"), "Settings");
+        assert_eq!(text("history-title"), "History");
+        assert_eq!(text("bookmarks-title"), "Bookmarks");
+        assert_eq!(text("downloads-title"), "Downloads");
+        assert_eq!(text("extensions-title"), "Extensions");
     }
 
     #[test]

@@ -50,6 +50,7 @@ egui_glow = "0.31"
 glow = "0.16"
 fluent-bundle = "0.15"
 unic-langid = "0.9"
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 # Internal workspace crates
 ml-shell = { path = "crates/ml-shell" }

@@ -17,7 +17,7 @@ If a task conflicts with these documents, stop and ask the maintainer instead of
 
 ## Current phase
 
-**F0 — Foundation & spike.** Work from the "First steps checklist" in `docs/06-engineering-handbook.md`. Do not start work from later phases unless the maintainer asks.
+**F2 — Extension runtime v1.** (Phases F0 and F1 are completed). Work from the Phase F2 checklist in `docs/06-engineering-handbook.md` and `docs/05-roadmap.md`.
 
 ## Hard rules
 

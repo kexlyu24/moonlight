@@ -1,5 +1,11 @@
 //! Manifest V3 Chrome extension runtime, packaging, and lifecycle management.
 
+pub mod match_pattern;
+pub use match_pattern::*;
+
+pub mod permissions;
+pub use permissions::*;
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 

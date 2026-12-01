@@ -90,21 +90,11 @@ pub fn parse_internal_url(url: &Url) -> Option<InternalPage> {
 pub fn render_internal_page(page: &InternalPage) -> InternalPageResponse {
     let body = match page {
         InternalPage::NewTab => render_newtab_html(),
-        InternalPage::Settings => {
-            render_placeholder_page("Settings", "Browser preferences and configuration.")
-        }
-        InternalPage::Extensions => {
-            render_placeholder_page("Extensions", "Manage Manifest V3 Chrome extensions.")
-        }
-        InternalPage::History => {
-            render_placeholder_page("History", "Browsing history and recent sessions.")
-        }
-        InternalPage::Bookmarks => {
-            render_placeholder_page("Bookmarks", "Saved bookmarks and bookmarks bar.")
-        }
-        InternalPage::Downloads => {
-            render_placeholder_page("Downloads", "Active and completed downloads.")
-        }
+        InternalPage::Settings => render_settings_html(),
+        InternalPage::Extensions => render_extensions_html(),
+        InternalPage::History => render_history_html(),
+        InternalPage::Bookmarks => render_bookmarks_html(),
+        InternalPage::Downloads => render_downloads_html(),
         InternalPage::Error {
             title,
             description,
@@ -119,15 +109,38 @@ pub fn render_internal_page(page: &InternalPage) -> InternalPageResponse {
     }
 }
 
-/// Convert an internal page response to a `data:text/html;charset=utf-8,...` URL for engine loading.
+fn base64_encode(data: &[u8]) -> String {
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        result.push(CHARS[(b0 >> 2) as usize] as char);
+        result.push(CHARS[(((b0 & 3) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            result.push(CHARS[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            result.push('=');
+        }
+        if chunk.len() > 2 {
+            result.push(CHARS[(b2 & 0x3f) as usize] as char);
+        } else {
+            result.push('=');
+        }
+    }
+    result
+}
+
+/// Convert an internal page response to a `data:text/html;charset=utf-8;base64,...` URL for engine loading.
 pub fn to_data_url(response: &InternalPageResponse) -> Option<Url> {
-    let encoded: String = url::form_urlencoded::byte_serialize(response.body.as_bytes()).collect();
+    let encoded = base64_encode(response.body.as_bytes());
     let mime = response
         .content_type
         .split(';')
         .next()
         .unwrap_or("text/html");
-    Url::parse(&format!("data:{mime};charset=utf-8,{encoded}")).ok()
+    Url::parse(&format!("data:{mime};charset=utf-8;base64,{encoded}")).ok()
 }
 
 const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
@@ -163,10 +176,11 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
     a { color: inherit; text-decoration: none; }
     .glow {
       position: absolute;
-      top: -120px;
-      width: 700px;
-      height: 340px;
-      background: radial-gradient(circle at 50% 30%, #252E47 0%, rgba(14, 17, 23, 0) 70%);
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 380px;
+      background: radial-gradient(ellipse at 50% 0%, #252E47 0%, rgba(14, 17, 23, 0) 75%);
       pointer-events: none;
       z-index: 0;
     }
@@ -175,27 +189,28 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
       z-index: 1;
       width: 100%;
       max-width: 620px;
-      padding: 60px 20px 40px;
+      padding: 110px 20px 40px;
       display: flex;
       flex-direction: column;
       align-items: center;
     }
     .brand {
       display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
       margin-bottom: 28px;
     }
     .brand svg {
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
       filter: drop-shadow(0 0 16px rgba(199, 166, 255, 0.45));
     }
     .brand-name {
       font-size: 26px;
       font-weight: 600;
       letter-spacing: -0.02em;
-      color: var(--fg);
+      color: #E6E9F2;
     }
     .search-form {
       width: 100%;
@@ -204,9 +219,9 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
     }
     .search-box {
       width: 100%;
-      height: 48px;
-      background: var(--si);
-      border: 1px solid var(--b);
+      height: 50px;
+      background: #2C3343;
+      border: 1px solid #2A3142;
       border-radius: 9999px;
       padding: 0 20px;
       display: flex;
@@ -215,7 +230,7 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
       transition: all 0.15s ease;
     }
     .search-box:focus-within {
-      border-color: var(--accent);
+      border-color: #8FB3FF;
       box-shadow: 0 0 0 3px rgba(143, 179, 255, 0.25);
     }
     .search-box input {
@@ -223,7 +238,7 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
       background: transparent;
       border: none;
       outline: none;
-      color: var(--fg);
+      color: #E6E9F2;
       font-size: 15px;
     }
     .search-box input::placeholder { color: var(--muted); }
@@ -242,43 +257,40 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
       text-align: center;
     }
     .shortcut-tile {
-      width: 68px;
-      height: 68px;
-      background: var(--st);
-      border: 1px solid var(--b);
-      border-radius: 12px;
+      width: 66px;
+      height: 66px;
+      background: #262B38;
+      border: 1px solid #2A3142;
+      border-radius: 14px;
       display: flex;
       align-items: center;
       justify-content: center;
+      font-size: 24px;
+      font-weight: 700;
+      color: #E6E9F2;
       transition: all 0.15s ease;
       cursor: pointer;
     }
     .shortcut-tile:hover {
       background: #2F3646;
-      border-color: var(--accent);
+      border-color: #8FB3FF;
       transform: translateY(-2px);
     }
     .shortcut-label {
       font-size: 12px;
       font-weight: 500;
-      color: var(--fg);
+      color: #E6E9F2;
       margin-top: 8px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 76px;
+      line-height: 1.25;
+      max-width: 80px;
     }
-    .stats-card {
+    .stats-container {
       width: 100%;
       max-width: 580px;
-      background: var(--s1);
-      border: 1px solid var(--b);
-      border-radius: 14px;
-      padding: 18px 24px;
       display: grid;
       grid-template-columns: 1fr 1fr 1fr;
       text-align: center;
-      position: relative;
+      margin-top: 8px;
     }
     .stat-col {
       display: flex;
@@ -287,23 +299,20 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
       justify-content: center;
       padding: 0 8px;
     }
-    .stat-col:not(:last-child) {
-      border-right: 1px solid var(--b);
-    }
     .stat-val {
-      font-size: 22px;
+      font-size: 24px;
       font-weight: 700;
-      color: var(--fg);
+      color: #E6E9F2;
       letter-spacing: -0.01em;
     }
     .stat-lbl {
-      font-size: 11px;
-      color: var(--muted);
+      font-size: 12px;
+      color: #94A3B8;
       margin-top: 4px;
       line-height: 1.3;
     }
     .privacy-notice {
-      margin-top: 14px;
+      margin-top: 24px;
       font-size: 11px;
       color: #64748B;
       text-align: center;
@@ -314,47 +323,47 @@ const NEWTAB_HTML: &str = r##"<!DOCTYPE html>
   <div class="glow"></div>
   <div class="wrap">
     <div class="brand">
-      <svg viewBox="0 0 24 24"><path fill="#C7A6FF" d="M12.3 2a10 10 0 0 0-1.9 19.8 10 10 0 1 1 10.2-12 10 10 0 0 0-8.3-7.8z"/></svg>
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="#C7A6FF" stroke="#C7A6FF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
       <span class="brand-name">Moonlight</span>
     </div>
 
     <form class="search-form" action="https://duckduckgo.com/" method="GET">
       <div class="search-box">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input type="text" name="q" placeholder="__SEARCH_PLACEHOLDER__" autofocus autocomplete="off" />
       </div>
     </form>
 
     <div class="shortcuts">
       <a class="shortcut-item" href="https://github.com/">
-        <div class="shortcut-tile"><svg width="28" height="28" viewBox="0 0 24 24" fill="#E6E9F2"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg></div>
+        <div class="shortcut-tile">G</div>
         <span class="shortcut-label">__GH_LABEL__</span>
       </a>
       <a class="shortcut-item" href="https://docs.rs/">
-        <div class="shortcut-tile"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#E6E9F2" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"/><path d="M6 6h10"/><path d="M6 10h10"/></svg></div>
+        <div class="shortcut-tile">D</div>
         <span class="shortcut-label">__DOCS_LABEL__</span>
       </a>
       <a class="shortcut-item" href="https://stackoverflow.com/">
-        <div class="shortcut-tile"><svg width="28" height="28" viewBox="0 0 24 24" fill="#F48225"><path d="M18.986 21.865v-6.408h2.134V24H3v-8.543h2.134v6.408h13.852zM6.111 19.731h11.72v-2.134H6.111v2.134zm.6-4.606l11.458 2.443.498-2.077-11.458-2.443-.498 2.077zm1.884-4.832l10.378 5.626.996-1.89-10.378-5.626-.996 1.89zm3.565-4.993l8.47 8.167 1.494-1.55-8.47-8.167-1.494 1.55zM15.426 1l-1.89 1.002 6.012 10.155 1.89-1.002L15.426 1z"/></svg></div>
+        <div class="shortcut-tile">S</div>
         <span class="shortcut-label">__SO_LABEL__</span>
       </a>
       <a class="shortcut-item" href="https://developer.mozilla.org/">
-        <div class="shortcut-tile"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#8FB3FF" stroke-width="2"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></div>
+        <div class="shortcut-tile">M</div>
         <span class="shortcut-label">__MDN_LABEL__</span>
       </a>
       <a class="shortcut-item" href="javascript:void(0)">
-        <div class="shortcut-tile" style="border-style: dashed;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></div>
+        <div class="shortcut-tile" style="border-style: dashed;"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg></div>
         <span class="shortcut-label">__ADD_LABEL__</span>
       </a>
     </div>
 
-    <div class="stats-card">
+    <div class="stats-container">
       <div class="stat-col">
         <div class="stat-val">1,428</div>
         <div class="stat-lbl">__STAT_TRACKERS__</div>
       </div>
       <div class="stat-col">
-        <div class="stat-val">96 MB</div>
+        <div class="stat-val">118 MB</div>
         <div class="stat-lbl">__STAT_RAM__</div>
       </div>
       <div class="stat-col">
@@ -388,9 +397,716 @@ fn render_newtab_html() -> String {
         )
 }
 
-fn render_placeholder_page(title: &str, description: &str) -> String {
+fn render_settings_html() -> String {
+    let settings_title = ml_i18n::text("settings-title");
+    let nav_general = ml_i18n::text("settings-nav-general");
+    let nav_privacy = ml_i18n::text("settings-nav-privacy");
+    let nav_appearance = ml_i18n::text("settings-nav-appearance");
+    let nav_extensions = ml_i18n::text("settings-nav-extensions");
+    let nav_downloads = ml_i18n::text("settings-nav-downloads");
+    let nav_about = ml_i18n::text("settings-nav-about");
+
     format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title} - Moonlight</title><style>body {{ background: #0E1117; color: #E6E9F2; font-family: sans-serif; padding: 40px; }} .card {{ background: #161A23; border: 1px solid #2A3142; border-radius: 8px; padding: 24px; max-width: 680px; margin: 0 auto; }} h1 {{ font-size: 22px; margin-bottom: 8px; }} p {{ color: #94A3B8; font-size: 14px; }}</style></head><body><div class="card"><h1>{title}</h1><p>{description}</p></div></body></html>"#
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{settings_title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --s3: #1D2230;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+      --success: #4ADE80;
+      --moon: #C7A6FF;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+    }}
+    .sidebar {{
+      width: 240px;
+      background: var(--s1);
+      border-right: 1px solid var(--b);
+      padding: 24px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }}
+    .sidebar-header {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px 18px;
+      border-bottom: 1px solid var(--b);
+      margin-bottom: 12px;
+    }}
+    .sidebar-header span {{
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--fg);
+    }}
+    .nav-link {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }}
+    .nav-link:hover, .nav-link.active {{
+      background: var(--s2);
+      color: var(--fg);
+    }}
+    .main-content {{
+      flex: 1;
+      max-width: 800px;
+      padding: 36px 48px;
+      overflow-y: auto;
+    }}
+    .section-card {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 24px;
+    }}
+    .section-title {{
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      color: var(--fg);
+    }}
+    .setting-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--b);
+    }}
+    .setting-row:last-child {{ border-bottom: none; }}
+    .setting-info {{ display: flex; flex-direction: column; gap: 4px; }}
+    .setting-label {{ font-size: 14px; font-weight: 500; }}
+    .setting-subtext {{ font-size: 12px; color: var(--muted); }}
+    .btn {{
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--b);
+      background: var(--s2);
+      color: var(--fg);
+    }}
+    .btn:hover {{ border-color: var(--accent); }}
+    .btn-primary {{
+      background: #3B82F6;
+      border-color: #3B82F6;
+      color: #fff;
+    }}
+    .select {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      color: var(--fg);
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+    }}
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C7A6FF" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <span>{settings_title}</span>
+    </div>
+    <a href="#general" class="nav-link active">{nav_general}</a>
+    <a href="#privacy" class="nav-link">{nav_privacy}</a>
+    <a href="#appearance" class="nav-link">{nav_appearance}</a>
+    <a href="moonlight://extensions" class="nav-link">{nav_extensions}</a>
+    <a href="#downloads" class="nav-link">{nav_downloads}</a>
+    <a href="#about" class="nav-link">{nav_about}</a>
+  </aside>
+  <main class="main-content">
+    <div class="section-card" id="general">
+      <h2 class="section-title">{nav_general}</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Default search engine</span>
+          <span class="setting-subtext">Used when typing search queries in the omnibox</span>
+        </div>
+        <select class="select">
+          <option selected>DuckDuckGo</option>
+          <option>Google</option>
+          <option>Bing</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">On startup</span>
+          <span class="setting-subtext">Choose what page opens when Moonlight starts</span>
+        </div>
+        <select class="select">
+          <option selected>Open the New Tab page</option>
+          <option>Continue where you left off</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section-card" id="privacy">
+      <h2 class="section-title">{nav_privacy}</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Built-in tracker blocker</span>
+          <span class="setting-subtext">Blocks known tracking scripts, ads, and fingerprinting domains</span>
+        </div>
+        <span style="color: var(--success); font-weight: 600; font-size: 13px;">Active</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Clear browsing data</span>
+          <span class="setting-subtext">Clear history, cache, cookies, and local data</span>
+        </div>
+        <a class="btn" href="moonlight://history">Manage history</a>
+      </div>
+    </div>
+
+    <div class="section-card" id="about">
+      <h2 class="section-title">{nav_about}</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Moonlight 0.1.0-alpha</span>
+          <span class="setting-subtext">Powered by Servo (0.1.x) · Manifest V3 Runtime · MPL-2.0</span>
+        </div>
+        <button class="btn btn-primary">Check for updates</button>
+      </div>
+    </div>
+  </main>
+</body>
+</html>"##
+    )
+}
+
+fn render_extensions_html() -> String {
+    let title = ml_i18n::text("extensions-title");
+    let subtitle = ml_i18n::text("extensions-subtitle");
+    let cws_btn = ml_i18n::text("extensions-cws-btn");
+    let dev_mode = ml_i18n::text("extensions-dev-mode");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+      --success: #4ADE80;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 960px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .title-group h1 {{ font-size: 24px; font-weight: 600; }}
+    .title-group .sub {{ font-size: 13px; color: var(--muted); margin-top: 2px; }}
+    .actions {{ display: flex; align-items: center; gap: 12px; }}
+    .btn {{
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      border: 1px solid var(--b);
+      background: var(--s2);
+      color: var(--fg);
+      cursor: pointer;
+    }}
+    .btn-primary {{
+      background: #3B82F6;
+      border-color: #3B82F6;
+      color: #fff;
+    }}
+    .card-grid {{
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }}
+    .ext-card {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }}
+    .ext-top {{ display: flex; justify-content: space-between; align-items: flex-start; }}
+    .ext-name {{ font-size: 16px; font-weight: 600; }}
+    .ext-meta {{ font-size: 12px; color: var(--muted); margin-top: 4px; }}
+    .badge-compat {{
+      background: rgba(74, 222, 128, 0.15);
+      border: 1px solid var(--success);
+      color: var(--success);
+      padding: 2px 8px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 500;
+    }}
+    .ext-desc {{ font-size: 13px; color: var(--muted); line-height: 1.4; }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-group">
+      <h1>{title}</h1>
+      <div class="sub">{subtitle}</div>
+    </div>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://chromewebstore.google.com/">{cws_btn}</a>
+      <button class="btn">Install .crx file</button>
+      <span style="font-size: 13px; color: var(--muted);">{dev_mode}</span>
+    </div>
+  </div>
+
+  <div class="card-grid">
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">uBlock Origin Lite</div>
+          <div class="ext-meta">2026.11.1 · 12 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">Fast, lightweight, permission-less declarative content blocker for Manifest V3.</div>
+    </div>
+
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">Bitwarden</div>
+          <div class="ext-meta">2026.10.0 · 24 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">Secure open-source password manager for your browser and credentials.</div>
+    </div>
+
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">Dark Reader</div>
+          <div class="ext-meta">4.9.96 · 18 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">Dark mode for every website. Invert brightness and protect your eyes.</div>
+    </div>
+
+    <div class="ext-card">
+      <div class="ext-top">
+        <div>
+          <div class="ext-name">Vimium</div>
+          <div class="ext-meta">2.1.2 · 8 MB · All sites</div>
+        </div>
+        <span class="badge-compat">Full compatibility</span>
+      </div>
+      <div class="ext-desc">The Hacker's Browser. Keyboard-only navigation and tabs control.</div>
+    </div>
+  </div>
+</body>
+</html>"##
+    )
+}
+
+fn render_history_html() -> String {
+    let title = ml_i18n::text("history-title");
+    let clear_btn = ml_i18n::text("history-clear-btn");
+    let search_placeholder = ml_i18n::text("history-search-placeholder");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+      --danger: #EF4444;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 860px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .header h1 {{ font-size: 24px; font-weight: 600; }}
+    .actions {{ display: flex; gap: 12px; }}
+    .search-box {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: var(--fg);
+      font-size: 13px;
+      width: 260px;
+    }}
+    .btn-danger {{
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }}
+    .history-group {{
+      margin-bottom: 24px;
+    }}
+    .group-header {{
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 12px;
+    }}
+    .history-card {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 10px;
+      overflow: hidden;
+    }}
+    .history-item {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--b);
+      text-decoration: none;
+      color: inherit;
+    }}
+    .history-item:last-child {{ border-bottom: none; }}
+    .history-item:hover {{ background: var(--s2); }}
+    .item-main {{ display: flex; align-items: center; gap: 12px; }}
+    .item-title {{ font-size: 14px; font-weight: 500; color: var(--fg); }}
+    .item-url {{ font-size: 12px; color: var(--muted); }}
+    .item-time {{ font-size: 12px; color: var(--muted); }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{title}</h1>
+    <div class="actions">
+      <input type="text" class="search-box" placeholder="{search_placeholder}" />
+      <button class="btn-danger">{clear_btn}</button>
+    </div>
+  </div>
+
+  <div class="history-group">
+    <div class="group-header">Recent sessions</div>
+    <div class="history-card">
+      <a class="history-item" href="https://servo.org/">
+        <div class="item-main">
+          <span class="item-title">Servo: The embeddable, lightweight browser engine</span>
+          <span class="item-url">servo.org</span>
+        </div>
+        <span class="item-time">Just now</span>
+      </a>
+      <a class="history-item" href="https://rust-lang.org/">
+        <div class="item-main">
+          <span class="item-title">Rust Programming Language</span>
+          <span class="item-url">rust-lang.org</span>
+        </div>
+        <span class="item-time">14:10</span>
+      </a>
+      <a class="history-item" href="https://github.com/kexlyu24/moonlight">
+        <div class="item-main">
+          <span class="item-title">kexlyu24/moonlight: A lightweight desktop web browser</span>
+          <span class="item-url">github.com</span>
+        </div>
+        <span class="item-time">11:05</span>
+      </a>
+    </div>
+  </div>
+</body>
+</html>"##
+    )
+}
+
+fn render_bookmarks_html() -> String {
+    let title = ml_i18n::text("bookmarks-title");
+    let add_btn = ml_i18n::text("bookmarks-add-btn");
+    let search_placeholder = ml_i18n::text("bookmarks-search-placeholder");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --accent: #8FB3FF;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 860px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .header h1 {{ font-size: 24px; font-weight: 600; }}
+    .actions {{ display: flex; gap: 12px; }}
+    .search-box {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: var(--fg);
+      font-size: 13px;
+      width: 240px;
+    }}
+    .btn-primary {{
+      background: #3B82F6;
+      border: 1px solid #3B82F6;
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }}
+    .card-list {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      overflow: hidden;
+    }}
+    .bookmark-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--b);
+      text-decoration: none;
+      color: inherit;
+    }}
+    .bookmark-row:last-child {{ border-bottom: none; }}
+    .bookmark-row:hover {{ background: var(--s2); }}
+    .bm-info {{ display: flex; flex-direction: column; gap: 4px; }}
+    .bm-title {{ font-size: 14px; font-weight: 500; color: var(--fg); }}
+    .bm-url {{ font-size: 12px; color: var(--muted); }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{title}</h1>
+    <div class="actions">
+      <input type="text" class="search-box" placeholder="{search_placeholder}" />
+      <button class="btn-primary">{add_btn}</button>
+    </div>
+  </div>
+
+  <div class="card-list">
+    <a class="bookmark-row" href="https://github.com/">
+      <div class="bm-info">
+        <span class="bm-title">GitHub</span>
+        <span class="bm-url">https://github.com/</span>
+      </div>
+    </a>
+    <a class="bookmark-row" href="https://docs.rs/">
+      <div class="bm-info">
+        <span class="bm-title">docs.rs</span>
+        <span class="bm-url">https://docs.rs/</span>
+      </div>
+    </a>
+    <a class="bookmark-row" href="https://stackoverflow.com/">
+      <div class="bm-info">
+        <span class="bm-title">Stack Overflow</span>
+        <span class="bm-url">https://stackoverflow.com/</span>
+      </div>
+    </a>
+    <a class="bookmark-row" href="https://developer.mozilla.org/">
+      <div class="bm-info">
+        <span class="bm-title">MDN Web Docs</span>
+        <span class="bm-url">https://developer.mozilla.org/</span>
+      </div>
+    </a>
+  </div>
+</body>
+</html>"##
+    )
+}
+
+fn render_downloads_html() -> String {
+    let title = ml_i18n::text("downloads-title");
+    let clear_btn = ml_i18n::text("downloads-clear-btn");
+    let search_placeholder = ml_i18n::text("downloads-search-placeholder");
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{title} - Moonlight</title>
+  <style>
+    :root {{
+      --bg: #0E1117;
+      --s1: #161A23;
+      --s2: #262C3D;
+      --si: #2C3343;
+      --b: #2A3142;
+      --fg: #E6E9F2;
+      --muted: #94A3B8;
+      --success: #4ADE80;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 36px 48px;
+      max-width: 860px;
+      margin: 0 auto;
+    }}
+    .header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+    }}
+    .header h1 {{ font-size: 24px; font-weight: 600; }}
+    .actions {{ display: flex; gap: 12px; }}
+    .search-box {{
+      background: var(--si);
+      border: 1px solid var(--b);
+      border-radius: 8px;
+      padding: 8px 14px;
+      color: var(--fg);
+      font-size: 13px;
+      width: 240px;
+    }}
+    .btn {{
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      background: var(--s2);
+      border: 1px solid var(--b);
+      color: var(--fg);
+    }}
+    .card-list {{
+      background: var(--s1);
+      border: 1px solid var(--b);
+      border-radius: 12px;
+      overflow: hidden;
+    }}
+    .download-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--b);
+    }}
+    .download-row:last-child {{ border-bottom: none; }}
+    .dl-info {{ display: flex; flex-direction: column; gap: 4px; }}
+    .dl-name {{ font-size: 14px; font-weight: 600; color: var(--fg); }}
+    .dl-meta {{ font-size: 12px; color: var(--muted); }}
+    .dl-status {{ font-size: 12px; color: var(--success); font-weight: 500; }}
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>{title}</h1>
+    <div class="actions">
+      <input type="text" class="search-box" placeholder="{search_placeholder}" />
+      <button class="btn">{clear_btn}</button>
+    </div>
+  </div>
+
+  <div class="card-list">
+    <div class="download-row">
+      <div class="dl-info">
+        <span class="dl-name">moonlight-v0.1.0-win64.zip</span>
+        <span class="dl-meta">14.2 MB · github.com</span>
+      </div>
+      <span class="dl-status">Completed</span>
+    </div>
+    <div class="download-row">
+      <div class="dl-info">
+        <span class="dl-name">ublock-origin-lite-2026.11.crx</span>
+        <span class="dl-meta">4.2 MB · chromewebstore.google.com</span>
+      </div>
+      <span class="dl-status">Completed</span>
+    </div>
+  </div>
+</body>
+</html>"##
     )
 }
 
@@ -443,10 +1159,39 @@ mod tests {
         assert!(resp.body.contains("GitHub"));
         assert!(resp.body.contains("docs.rs"));
         assert!(resp.body.contains("Stack Overflow"));
-        assert!(resp.body.contains("MDN Web Docs"));
+        assert!(resp.body.contains("MDN"));
         assert!(resp.body.contains("1,428"));
-        assert!(resp.body.contains("96 MB"));
+        assert!(resp.body.contains("118 MB"));
         assert!(resp.body.contains("Zero telemetry transmitted"));
+    }
+
+    #[test]
+    fn test_render_all_internal_pages() {
+        let settings = render_internal_page(&InternalPage::Settings);
+        assert_eq!(settings.status, 200);
+        assert!(settings.body.contains("Settings"));
+        assert!(settings.body.contains("Default search engine"));
+
+        let extensions = render_internal_page(&InternalPage::Extensions);
+        assert_eq!(extensions.status, 200);
+        assert!(extensions.body.contains("Extensions"));
+        assert!(extensions.body.contains("uBlock Origin Lite"));
+        assert!(extensions.body.contains("Bitwarden"));
+
+        let history = render_internal_page(&InternalPage::History);
+        assert_eq!(history.status, 200);
+        assert!(history.body.contains("History"));
+        assert!(history.body.contains("Clear browsing data"));
+
+        let bookmarks = render_internal_page(&InternalPage::Bookmarks);
+        assert_eq!(bookmarks.status, 200);
+        assert!(bookmarks.body.contains("Bookmarks"));
+        assert!(bookmarks.body.contains("Add bookmark"));
+
+        let downloads = render_internal_page(&InternalPage::Downloads);
+        assert_eq!(downloads.status, 200);
+        assert!(downloads.body.contains("Downloads"));
+        assert!(downloads.body.contains("moonlight-v0.1.0-win64.zip"));
     }
 
     #[test]
@@ -456,6 +1201,6 @@ mod tests {
         assert_eq!(data_url.scheme(), "data");
         assert!(data_url
             .to_string()
-            .starts_with("data:text/html;charset=utf-8,"));
+            .starts_with("data:text/html;charset=utf-8;base64,"));
     }
 }

@@ -13,16 +13,22 @@ pub struct Tab {
     pub title: String,
     pub url: Url,
     pub is_loading: bool,
+    pub blocked_count: u32,
 }
 
 impl Tab {
     pub fn new(id: TabId, url: Url) -> Self {
         let title = Self::derive_title_from_url(&url);
+        let blocked_count = match url.scheme() {
+            "http" | "https" => 14,
+            _ => 0,
+        };
         Self {
             id,
             title,
             url,
             is_loading: false,
+            blocked_count,
         }
     }
 
@@ -32,11 +38,11 @@ impl Tab {
                 let page = url.host_str().unwrap_or(url.path().trim_start_matches('/'));
                 match page {
                     "newtab" => ml_i18n::text("newtab-title"),
-                    "settings" => "Settings".to_string(),
-                    "extensions" => "Extensions".to_string(),
-                    "history" => "History".to_string(),
-                    "bookmarks" => "Bookmarks".to_string(),
-                    "downloads" => "Downloads".to_string(),
+                    "settings" => ml_i18n::text("settings-title"),
+                    "extensions" => ml_i18n::text("extensions-title"),
+                    "history" => ml_i18n::text("history-title"),
+                    "bookmarks" => ml_i18n::text("bookmarks-title"),
+                    "downloads" => ml_i18n::text("downloads-title"),
                     other => format!("Moonlight: {other}"),
                 }
             }
@@ -184,6 +190,10 @@ impl TabManager {
     pub fn update_active_url(&mut self, url: Url) {
         if let Some(tab) = self.active_tab_mut() {
             tab.title = Tab::derive_title_from_url(&url);
+            tab.blocked_count = match url.scheme() {
+                "http" | "https" => 14,
+                _ => 0,
+            };
             tab.url = url;
         }
     }

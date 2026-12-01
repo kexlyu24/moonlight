@@ -4141,6 +4141,8 @@ dependencies = [
  "ml-engine",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
+ "url",
 ]
 
 [[package]]
@@ -4175,6 +4177,11 @@ name = "ml-net"
 version = "0.1.0"
 dependencies = [
  "ml-engine",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -4195,7 +4202,9 @@ dependencies = [
  "glow",
  "ml-engine",
  "ml-i18n",
+ "ml-net",
  "ml-pages",
+ "ml-storage",
  "raw-window-handle",
  "tracing",
  "url",
@@ -4205,6 +4214,14 @@ dependencies = [
 [[package]]
 name = "ml-storage"
 version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing",
+ "url",
+]
 
 [[package]]
 name = "ml-update"

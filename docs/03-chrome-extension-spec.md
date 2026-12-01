@@ -44,7 +44,8 @@ Each extension gets three kinds of context that all talk to a single `ExtensionH
 
 - `ManifestParser`: MV3 validation with `serde`, rejecting unknown required keys.
 - `CrxVerifier`: CRX3 verification and extension ID derived from the public key.
-- `PermissionGate`: API permissions, host permissions, optional permissions, and user site restrictions.
+- `PermissionGate`: API permissions, host permissions, optional permissions, `activeTab` grants, and user site restrictions (`SiteAccessMode`: `OnAllSites`, `OnClick`, `OnSpecificSites`) in `crates/ml-ext`.
+- `MatchPattern`: Chrome Manifest V3 match pattern parser and matcher (`<all_urls>`, scheme wildcards, domain and subdomain patterns, path wildcards) in `crates/ml-ext`.
 - `EventRouter`: registers listeners and wakes the service worker when an event arrives.
 - `DnrEngine`: matches declarativeNetRequest rules at hook H2; counts blocks for the shield and badge.
 - `ContentScriptManager`: matches `matches`/`exclude_matches` and `run_at`, then injects.
