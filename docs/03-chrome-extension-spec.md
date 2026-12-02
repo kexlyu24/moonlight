@@ -57,8 +57,8 @@ Alpha covers 9 API groups, enough for ad blockers, dark mode, and simple tools; 
 
 | API / manifest key | Phase | Scope and notes |
 | --- | --- | --- |
-| `runtime` | Alpha | `id`, `getURL`, `getManifest`, `sendMessage`, `connect`, `onMessage`, `onInstalled`, `onStartup`, `lastError` |
-| `storage` | Alpha | `local`, `session`, `sync`, `onChanged`; `sync` behaves like `local` until a Sync feature exists |
+| `runtime` | Alpha | **Implemented (core in `ml-ext-api`):** `id` (`getId`), `getURL`, `getManifest`, `sendMessage`, `onMessage`; remaining (`connect`, `onInstalled`, `onStartup`, `lastError` shim) with `EventRouter` |
+| `storage` | Alpha | **Implemented (`ml-ext-api`):** `local`, `session`, `sync`, `get`/`set`/`remove`/`clear`/`getBytesInUse`, `onChanged`, MV3 quotas; WAL SQLite per extension (`sync` behaves like `local` until a Sync feature exists) |
 | `i18n` + `_locales` folder | Alpha | `getMessage`, `getUILanguage`, `__MSG_*__` placeholders in the manifest |
 | `action` | Alpha | Icon, badge text/color, title, popup, `onClicked` |
 | `tabs` | Alpha | `query`, `get`, `create`, `update`, `remove`, `sendMessage`, `onUpdated`, `onActivated`, `onRemoved` |

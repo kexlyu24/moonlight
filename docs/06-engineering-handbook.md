@@ -124,8 +124,8 @@ Goal of the first steps: a live repo, green CI, and one Moonlight window showing
 - [x] `PermissionGate` & `MatchPattern`: permission checking in Rust for API permissions, host permissions, `activeTab` temporary grants, and user site restrictions (`crates/ml-ext`)
 - [x] CRX3 package verification (`CrxVerifier`) and hardened ZIP unpacking (`unpack_verified_crx`) with MV3 manifest validation (`crates/ml-ext`)
 - [ ] Alpha `chrome.*` APIs implementation (`crates/ml-ext-api`):
-  - [ ] `chrome.runtime`
-  - [ ] `chrome.storage` (SQLite-backed per extension)
+  - [x] `chrome.runtime` (`getId`, `getURL`, `getManifest`, `sendMessage`, `onMessage` event)
+  - [x] `chrome.storage` (WAL SQLite-backed `local`/`sync`, in-memory `session`, MV3 quotas, `onChanged`)
   - [ ] `chrome.action`
   - [ ] `chrome.tabs`
   - [ ] `chrome.alarms`
