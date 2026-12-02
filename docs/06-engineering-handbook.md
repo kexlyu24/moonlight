@@ -129,6 +129,6 @@ Goal of the first steps: a live repo, green CI, and one Moonlight window showing
   - [ ] `chrome.action`
   - [ ] `chrome.tabs`
   - [ ] `chrome.alarms`
-- [ ] EventRouter and service worker lifecycle (hook H6)
+- [x] EventRouter and service worker 30 s idle lifecycle (hook H6 via `OffscreenWorkerHost` in `crates/ml-ext`)
 - [ ] Content script manager and injection (hooks H3/H4)
 - [ ] Chrome Web Store install dialog and permission prompts

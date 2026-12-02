@@ -46,7 +46,7 @@ Each extension gets three kinds of context that all talk to a single `ExtensionH
 - `CrxVerifier`: CRX3 header/protobuf verification (RSA PKCS#1 v1.5 SHA-256 and ECDSA P-256 SHA-256), extension ID derivation from public key, and hardened ZIP unpacking (`unpack_verified_crx` with path traversal, symlink, and decompression-bomb limits) in `crates/ml-ext`.
 - `PermissionGate`: API permissions, host permissions, optional permissions, `activeTab` grants, and user site restrictions (`SiteAccessMode`: `OnAllSites`, `OnClick`, `OnSpecificSites`) in `crates/ml-ext`.
 - `MatchPattern`: Chrome Manifest V3 match pattern parser and matcher (`<all_urls>`, scheme wildcards, domain and subdomain patterns, path wildcards) in `crates/ml-ext`.
-- `EventRouter`: registers listeners and wakes the service worker when an event arrives.
+- `EventRouter`: registers per-context and persistent service-worker listeners, wakes hidden offscreen workers (hook H6 via `OffscreenWorkerHost`), buffers startup events, emits `runtime.onInstalled`/`onStartup`, and shuts workers down after 30 s idle (`crates/ml-ext/src/lifecycle.rs`).
 - `DnrEngine`: matches declarativeNetRequest rules at hook H2; counts blocks for the shield and badge.
 - `ContentScriptManager`: matches `matches`/`exclude_matches` and `run_at`, then injects.
 - `ActionManager`: per-tab icon, badge, title, and popup in the toolbar.
