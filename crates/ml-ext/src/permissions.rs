@@ -229,8 +229,14 @@ impl PermissionGate {
     }
 
     /// Temporarily grant host permission on active tab's origin for activeTab permission.
+    ///
+    /// Ignores empty or opaque `"null"` origins to prevent cross-origin opaque grants.
     pub fn grant_active_tab(&mut self, tab_id: u64, origin: String) {
-        self.active_tab_grants.insert(tab_id, origin);
+        let trimmed = origin.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+            return;
+        }
+        self.active_tab_grants.insert(tab_id, trimmed.to_string());
     }
 
     /// Clear temporary activeTab grant when tab navigates or closes.
@@ -274,7 +280,13 @@ fn is_match_pattern_str(s: &str) -> bool {
 
 /// Helper to check if a granted origin matches a URL.
 fn origin_matches(granted: &str, url: &Url) -> bool {
-    let granted_clean = granted.trim_end_matches('/');
+    let granted_clean = granted.trim().trim_end_matches('/');
+    if granted_clean.is_empty() || granted_clean.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    if !url.origin().is_tuple() {
+        return false;
+    }
     let url_origin = url.origin().ascii_serialization();
     if granted_clean.eq_ignore_ascii_case(url_origin.trim_end_matches('/')) {
         return true;
@@ -285,7 +297,7 @@ fn origin_matches(granted: &str, url: &Url) -> bool {
         }
     }
     if let Ok(parsed) = Url::parse(granted) {
-        if parsed.origin() == url.origin() {
+        if parsed.origin().is_tuple() && parsed.origin() == url.origin() {
             return true;
         }
     }

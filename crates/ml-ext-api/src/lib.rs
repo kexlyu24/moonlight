@@ -4,20 +4,33 @@
 //! by the Rust host (never trusted from JS) and is permission-checked through
 //! [`ml_ext::PermissionGate`] before executing any namespace handler.
 
+pub mod action;
+pub mod alarms;
 pub mod runtime;
 pub mod storage;
+pub mod tabs;
 
+pub use action::{parse_badge_color, ActionState, BadgeColor};
+pub use alarms::{
+    Alarm, AlarmManager, MAX_ALARMS_PER_EXTENSION, MIN_ALARM_DELAY_MS, MIN_ALARM_PERIOD_MINUTES,
+};
 pub use runtime::normalize_extension_url;
 pub use storage::{
     ExtensionStorage, StorageArea, LOCAL_QUOTA_BYTES, SESSION_QUOTA_BYTES, SYNC_QUOTA_BYTES,
     SYNC_QUOTA_BYTES_PER_ITEM,
 };
+pub use tabs::{
+    can_inspect_tab, redact_tab, validate_navigation_url, InMemoryTabsHost, TabCreateOptions,
+    TabInfo, TabUpdateOptions, TabsHost,
+};
 
-use ml_ext::{ManifestV3, MatchPatternError, PermissionDenied, PermissionGate};
+use ml_ext::{ManifestV3, PermissionDenied, PermissionGate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+use url::Url;
 
 /// Errors returned by `chrome.*` API dispatch and namespace handlers.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -28,12 +41,14 @@ pub enum ApiError {
     UnknownApi(String),
     #[error("invalid arguments: {0}")]
     InvalidArguments(String),
-    #[error("storage quota exceeded: {0}")]
+    #[error("quota exceeded: {0}")]
     QuotaExceeded(String),
     #[error("extension storage error: {0}")]
     Storage(String),
     #[error("extension '{0}' is not registered in ApiDispatcher")]
     ExtensionNotRegistered(String),
+    #[error("browser host capability unavailable: {0}")]
+    HostUnavailable(String),
 }
 
 /// A single `chrome.*` API invocation forwarded over the H5 JS <-> Rust bridge.
@@ -71,21 +86,30 @@ pub struct ExtensionContext {
     manifest: ManifestV3,
     permissions: PermissionGate,
     storage: ExtensionStorage,
+    action: Option<ActionState>,
+    alarms: AlarmManager,
 }
 
 impl ExtensionContext {
-    /// Construct a new [`ExtensionContext`] and build its [`PermissionGate`] from `manifest`.
+    /// Construct a new [`ExtensionContext`] and initialize its [`PermissionGate`], [`ActionState`],
+    /// and [`AlarmManager`] from `manifest`.
     pub fn new(
         ext_id: impl Into<String>,
         manifest: ManifestV3,
         storage: ExtensionStorage,
-    ) -> Result<Self, MatchPatternError> {
-        let permissions = PermissionGate::from_manifest(&manifest)?;
+    ) -> Result<Self, ApiError> {
+        let ext_id = ext_id.into();
+        let permissions = PermissionGate::from_manifest(&manifest).map_err(|e| {
+            ApiError::InvalidArguments(format!("invalid manifest match pattern: {e}"))
+        })?;
+        let action = ActionState::from_manifest(&ext_id, &manifest)?;
         Ok(Self {
-            ext_id: ext_id.into(),
+            ext_id,
             manifest,
             permissions,
             storage,
+            action,
+            alarms: AlarmManager::new(),
         })
     }
 
@@ -112,18 +136,56 @@ impl ExtensionContext {
     pub fn storage_mut(&mut self) -> &mut ExtensionStorage {
         &mut self.storage
     }
+
+    pub fn action(&self) -> Option<&ActionState> {
+        self.action.as_ref()
+    }
+
+    pub fn action_mut(&mut self) -> Option<&mut ActionState> {
+        self.action.as_mut()
+    }
+
+    pub fn alarms(&self) -> &AlarmManager {
+        &self.alarms
+    }
+
+    pub fn alarms_mut(&mut self) -> &mut AlarmManager {
+        &mut self.alarms
+    }
 }
 
 /// Central Rust dispatcher enforcing [`PermissionGate`] checks before routing `chrome.*` calls.
 #[derive(Default)]
 pub struct ApiDispatcher {
     extensions: HashMap<String, ExtensionContext>,
+    tabs_host: Option<Box<dyn TabsHost>>,
+    fixed_clock_ms: Option<u64>,
 }
 
 impl ApiDispatcher {
     /// Create an empty [`ApiDispatcher`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Attach a [`TabsHost`] implementation to serve `chrome.tabs` calls and action clicks.
+    pub fn set_tabs_host(&mut self, host: Box<dyn TabsHost>) {
+        self.tabs_host = Some(host);
+    }
+
+    /// Override the dispatcher's wall clock (epoch milliseconds) for deterministic alarm tests.
+    pub fn set_clock_ms(&mut self, now_ms: Option<u64>) {
+        self.fixed_clock_ms = now_ms;
+    }
+
+    fn current_time_ms(&self) -> u64 {
+        if let Some(fixed) = self.fixed_clock_ms {
+            return fixed;
+        }
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0)
     }
 
     /// Register or replace an extension context.
@@ -146,6 +208,101 @@ impl ApiDispatcher {
         self.extensions.get_mut(ext_id)
     }
 
+    /// Notify the dispatcher that `tab_id` navigated to a new URL, clearing temporary `activeTab` grants.
+    pub fn notify_tab_navigated(&mut self, tab_id: u64) {
+        for ctx in self.extensions.values_mut() {
+            ctx.permissions.clear_active_tab(tab_id);
+        }
+    }
+
+    /// Notify the dispatcher that `tab_id` closed, clearing temporary `activeTab` grants and
+    /// per-tab `chrome.action` overrides across all registered extensions.
+    pub fn notify_tab_closed(&mut self, tab_id: u64) {
+        for ctx in self.extensions.values_mut() {
+            ctx.permissions.clear_active_tab(tab_id);
+            if let Some(action) = ctx.action.as_mut() {
+                action.clear_tab(tab_id);
+            }
+        }
+    }
+
+    /// Poll all registered extensions for due `chrome.alarms` and return `alarms.onAlarm` events.
+    pub fn poll_due_alarms(&mut self) -> Vec<ExtensionEvent> {
+        let now_ms = self.current_time_ms();
+        let mut ext_ids: Vec<String> = self.extensions.keys().cloned().collect();
+        ext_ids.sort();
+        let mut events = Vec::new();
+        for ext_id in ext_ids {
+            if let Some(ctx) = self.extensions.get_mut(&ext_id) {
+                if ctx.permissions.check_api("alarms").is_ok() {
+                    events.extend(ctx.alarms.poll_due(&ctx.ext_id, now_ms));
+                }
+            }
+        }
+        events
+    }
+
+    /// Handle a user click on an extension's toolbar action button for `tab_id`.
+    ///
+    /// - If the manifest declares `"activeTab"` and the tab holds an HTTP/HTTPS tuple origin,
+    ///   grants temporary `activeTab` host access for that tab's origin on [`PermissionGate`].
+    ///   Opaque origins (`about:blank`, `moonlight://`, `file://`, `data:`, `chrome-extension://`)
+    ///   never receive `activeTab` grants.
+    /// - Returns `Ok(None)` if the action is disabled or has a popup configured for `tab_id`
+    ///   (in Chrome MV3, popups suppress `action.onClicked`).
+    /// - Otherwise returns `Ok(Some(ExtensionEvent))` for `action.onClicked` with the redacted tab.
+    pub fn trigger_action_click(
+        &mut self,
+        ext_id: &str,
+        tab_id: u64,
+    ) -> Result<Option<ExtensionEvent>, ApiError> {
+        let tab = self
+            .tabs_host
+            .as_ref()
+            .ok_or_else(|| ApiError::HostUnavailable("tabs host not attached".to_string()))?
+            .get_tab(tab_id)
+            .ok_or_else(|| ApiError::InvalidArguments(format!("no tab with id {tab_id}")))?;
+
+        let ctx = self
+            .extensions
+            .get_mut(ext_id)
+            .ok_or_else(|| ApiError::ExtensionNotRegistered(ext_id.to_string()))?;
+
+        let action = ctx
+            .action
+            .as_ref()
+            .ok_or_else(|| PermissionDenied::ApiNotGranted("action".to_string()))?;
+
+        if !action.is_enabled(Some(tab_id)) {
+            return Ok(None);
+        }
+
+        if ctx.permissions.check_api("activeTab").is_ok() {
+            if let Some(raw_url) = tab.url.as_deref() {
+                if let Ok(parsed) = Url::parse(raw_url) {
+                    if matches!(parsed.scheme(), "http" | "https") && parsed.origin().is_tuple() {
+                        ctx.permissions
+                            .grant_active_tab(tab_id, parsed.origin().ascii_serialization());
+                    }
+                }
+            }
+        }
+
+        if !action.effective_popup(Some(tab_id)).is_empty() {
+            return Ok(None);
+        }
+
+        let redacted = redact_tab(&ctx.permissions, tab);
+        let tab_json = serde_json::to_value(redacted)
+            .map_err(|e| ApiError::InvalidArguments(format!("serialize tab: {e}")))?;
+
+        Ok(Some(ExtensionEvent {
+            ext_id: ctx.ext_id.clone(),
+            event_name: "action.onClicked".to_string(),
+            args: vec![tab_json],
+        }))
+    }
+
     /// Dispatch a `chrome.*` API call with mandatory Rust-side permission verification.
     pub fn dispatch(&mut self, call: &ApiCall) -> ApiDispatchOutput {
         let outcome = self.dispatch_inner(call);
@@ -164,6 +321,38 @@ impl ApiDispatcher {
     }
 
     fn dispatch_inner(&mut self, call: &ApiCall) -> Result<(Value, Vec<ExtensionEvent>), ApiError> {
+        let now_ms = self.current_time_ms();
+
+        if let Some(method) = call.api.strip_prefix("tabs.") {
+            let (val, events, mutation) = {
+                let ctx = self
+                    .extensions
+                    .get(&call.ext_id)
+                    .ok_or_else(|| ApiError::ExtensionNotRegistered(call.ext_id.clone()))?;
+                let host = self.tabs_host.as_deref_mut().ok_or_else(|| {
+                    ApiError::HostUnavailable("tabs host not attached".to_string())
+                })?;
+                tabs::handle_tabs_call(
+                    &ctx.ext_id,
+                    call.ctx_id,
+                    &ctx.permissions,
+                    host,
+                    method,
+                    &call.args,
+                )?
+            };
+            match mutation {
+                Some(tabs::TabMutation::Navigated(tab_id)) => self.notify_tab_navigated(tab_id),
+                Some(tabs::TabMutation::Removed(tab_ids)) => {
+                    for tab_id in tab_ids {
+                        self.notify_tab_closed(tab_id);
+                    }
+                }
+                None => {}
+            }
+            return Ok((val, events));
+        }
+
         let ctx = self
             .extensions
             .get_mut(&call.ext_id)
@@ -192,6 +381,22 @@ impl ApiDispatcher {
                 method,
                 &call.args,
             );
+        }
+
+        if let Some(method) = call.api.strip_prefix("action.") {
+            let action = ctx
+                .action
+                .as_mut()
+                .ok_or_else(|| PermissionDenied::ApiNotGranted("action".to_string()))?;
+            let val = action::handle_action_call(&ctx.ext_id, action, method, &call.args)?;
+            return Ok((val, Vec::new()));
+        }
+
+        if let Some(method) = call.api.strip_prefix("alarms.") {
+            // Mandatory Rust-side permission gate before any alarm scheduling or lookup.
+            ctx.permissions.check_api("alarms")?;
+            let val = alarms::handle_alarms_call(&mut ctx.alarms, method, &call.args, now_ms)?;
+            return Ok((val, Vec::new()));
         }
 
         Err(ApiError::UnknownApi(call.api.clone()))
@@ -395,5 +600,294 @@ mod tests {
         });
         assert_eq!(allowed.result, Ok(Value::Null));
         assert_eq!(allowed.events.len(), 1);
+    }
+
+    #[test]
+    fn test_alarms_permission_gate_and_dispatcher_polling() {
+        let mut dispatcher = ApiDispatcher::new();
+        dispatcher.set_clock_ms(Some(500_000));
+        let no_perm_id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let perm_id = "ffffffffffffffffffffffffffffffff";
+        dispatcher.register_extension(make_context(no_perm_id, "[]"));
+        dispatcher.register_extension(make_context(perm_id, r#"["alarms"]"#));
+
+        // Denied without "alarms" permission
+        let denied = dispatcher.dispatch(&ApiCall {
+            ext_id: no_perm_id.to_string(),
+            ctx_id: 1,
+            api: "alarms.create".to_string(),
+            args: json!(["sync", { "delayInMinutes": 1.0 }]),
+            call_id: 1,
+        });
+        assert!(matches!(
+            denied.result,
+            Err(ApiError::PermissionDenied(PermissionDenied::ApiNotGranted(ref p))) if p == "alarms"
+        ));
+
+        // Allowed with "alarms" permission and fires on clock advance
+        let created = dispatcher.dispatch(&ApiCall {
+            ext_id: perm_id.to_string(),
+            ctx_id: 1,
+            api: "alarms.create".to_string(),
+            args: json!(["sync", { "delayInMinutes": 1.0 }]),
+            call_id: 2,
+        });
+        assert_eq!(created.result, Ok(Value::Null));
+
+        assert!(dispatcher.poll_due_alarms().is_empty());
+        dispatcher.set_clock_ms(Some(560_000));
+        let fired = dispatcher.poll_due_alarms();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].ext_id, perm_id);
+        assert_eq!(fired[0].event_name, "alarms.onAlarm");
+        assert_eq!(fired[0].args[0]["name"], json!("sync"));
+    }
+
+    #[test]
+    fn test_action_click_active_tab_unlock_and_popup_suppression() {
+        let manifest_raw = r#"{
+            "manifest_version": 3,
+            "name": "ActiveTab Action Ext",
+            "version": "1.0.0",
+            "permissions": ["activeTab"],
+            "action": {
+                "default_title": "Run on click"
+            }
+        }"#;
+        let manifest = parse_manifest(manifest_raw).expect("valid MV3 manifest");
+        let ext_id = "abababababababababababababababab";
+        let ctx = ExtensionContext::new(
+            ext_id,
+            manifest,
+            ExtensionStorage::open_in_memory().expect("storage"),
+        )
+        .expect("context");
+
+        let mut host = InMemoryTabsHost::new();
+        let tab_id = host.push_tab("https://example.org/dashboard", "Dashboard", true);
+
+        let mut dispatcher = ApiDispatcher::new();
+        dispatcher.set_tabs_host(Box::new(host));
+        dispatcher.register_extension(ctx);
+
+        // Before click, tabs.get redacts URL & title
+        let before = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "tabs.get".to_string(),
+            args: json!([tab_id]),
+            call_id: 1,
+        });
+        assert!(before.result.expect("tabs.get").get("url").is_none());
+
+        // Clicking action grants activeTab for tab_id's origin and emits action.onClicked with full tab info
+        let click_event = dispatcher
+            .trigger_action_click(ext_id, tab_id)
+            .expect("trigger click")
+            .expect("no popup -> emits onClicked");
+        assert_eq!(click_event.event_name, "action.onClicked");
+        assert_eq!(
+            click_event.args[0]["url"],
+            json!("https://example.org/dashboard")
+        );
+        assert_eq!(click_event.args[0]["title"], json!("Dashboard"));
+
+        // Setting a popup suppresses action.onClicked on subsequent clicks
+        let set_popup = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "action.setPopup".to_string(),
+            args: json!([{ "popup": "popup.html", "tabId": tab_id }]),
+            call_id: 2,
+        });
+        assert_eq!(set_popup.result, Ok(Value::Null));
+        assert_eq!(
+            dispatcher
+                .trigger_action_click(ext_id, tab_id)
+                .expect("click with popup"),
+            None
+        );
+
+        // Extension without manifest.action is denied action.* calls
+        let no_action_id = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+        dispatcher.register_extension(make_context(no_action_id, "[]"));
+        let denied = dispatcher.dispatch(&ApiCall {
+            ext_id: no_action_id.to_string(),
+            ctx_id: 1,
+            api: "action.getTitle".to_string(),
+            args: json!([{}]),
+            call_id: 3,
+        });
+        assert!(matches!(
+            denied.result,
+            Err(ApiError::PermissionDenied(PermissionDenied::ApiNotGranted(ref p))) if p == "action"
+        ));
+    }
+
+    #[test]
+    fn test_active_tab_never_grants_opaque_origins_and_clears_on_navigation_or_close() {
+        let manifest_raw = r#"{
+            "manifest_version": 3,
+            "name": "Opaque Guard Ext",
+            "version": "1.0.0",
+            "permissions": ["activeTab"],
+            "action": { "default_title": "Test" }
+        }"#;
+        let manifest = parse_manifest(manifest_raw).expect("valid MV3 manifest");
+        let ext_id = "abababababababababababababababab";
+        let ctx = ExtensionContext::new(
+            ext_id,
+            manifest,
+            ExtensionStorage::open_in_memory().expect("storage"),
+        )
+        .expect("context");
+
+        let mut host = InMemoryTabsHost::new();
+        let opaque_tab = host.push_tab("moonlight://settings", "Settings", false);
+        let http_tab = host.push_tab("https://example.org/app", "App", true);
+
+        let mut dispatcher = ApiDispatcher::new();
+        dispatcher.set_tabs_host(Box::new(host));
+        dispatcher.register_extension(ctx);
+
+        // Clicking on opaque-origin tab MUST NOT grant activeTab ("null") origin
+        let opaque_click = dispatcher
+            .trigger_action_click(ext_id, opaque_tab)
+            .expect("trigger opaque click")
+            .expect("emits onClicked");
+        assert!(opaque_click.args[0].get("url").is_none());
+        assert!(dispatcher
+            .get_extension(ext_id)
+            .expect("ctx")
+            .permissions()
+            .active_tab_grants()
+            .is_empty());
+
+        // Clicking on https tab grants activeTab; navigating via tabs.update clears the grant
+        dispatcher
+            .trigger_action_click(ext_id, http_tab)
+            .expect("trigger https click");
+        assert!(!dispatcher
+            .get_extension(ext_id)
+            .expect("ctx")
+            .permissions()
+            .active_tab_grants()
+            .is_empty());
+
+        // Set per-tab badge override before navigating & closing
+        dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "action.setBadgeText".to_string(),
+            args: json!([{ "text": "9", "tabId": http_tab }]),
+            call_id: 10,
+        });
+
+        let nav = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "tabs.update".to_string(),
+            args: json!([http_tab, { "url": "https://other.example/" }]),
+            call_id: 11,
+        });
+        assert!(nav.result.is_ok());
+        assert!(dispatcher
+            .get_extension(ext_id)
+            .expect("ctx")
+            .permissions()
+            .active_tab_grants()
+            .is_empty());
+
+        // Re-grant then close via tabs.remove -> clears both activeTab and per-tab badge override
+        dispatcher
+            .trigger_action_click(ext_id, http_tab)
+            .expect("re-grant");
+        let rm = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "tabs.remove".to_string(),
+            args: json!([http_tab]),
+            call_id: 12,
+        });
+        assert_eq!(rm.result, Ok(Value::Null));
+        let ext = dispatcher.get_extension(ext_id).expect("ctx");
+        assert!(ext.permissions().active_tab_grants().is_empty());
+        assert_eq!(
+            ext.action()
+                .expect("action")
+                .effective_badge_text(Some(http_tab)),
+            ""
+        );
+    }
+
+    #[test]
+    fn test_invalid_manifest_popup_rejected_and_tabs_host_unavailable() {
+        let bad_manifest_raw = r#"{
+            "manifest_version": 3,
+            "name": "Bad Popup Ext",
+            "version": "1.0.0",
+            "action": { "default_popup": "../escape.html" }
+        }"#;
+        let bad_manifest = parse_manifest(bad_manifest_raw).expect("valid MV3 JSON");
+        let res = ExtensionContext::new(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            bad_manifest,
+            ExtensionStorage::open_in_memory().expect("storage"),
+        );
+        assert!(matches!(res, Err(ApiError::InvalidArguments(_))));
+
+        // Tabs call without attached TabsHost returns HostUnavailable
+        let mut dispatcher = ApiDispatcher::new();
+        let ext_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        dispatcher.register_extension(make_context(ext_id, r#"["tabs","alarms"]"#));
+        let out = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "tabs.query".to_string(),
+            args: json!([{}]),
+            call_id: 1,
+        });
+        assert!(matches!(out.result, Err(ApiError::HostUnavailable(_))));
+
+        // Exercise alarms.get, getAll, clear, clearAll via ApiDispatcher
+        dispatcher.set_clock_ms(Some(1_000_000));
+        dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "alarms.create".to_string(),
+            args: json!(["a1", { "delayInMinutes": 1.0 }]),
+            call_id: 2,
+        });
+        let got = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "alarms.get".to_string(),
+            args: json!(["a1"]),
+            call_id: 3,
+        });
+        assert_eq!(got.result.expect("alarms.get")["name"], json!("a1"));
+        let all = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "alarms.getAll".to_string(),
+            args: json!([]),
+            call_id: 4,
+        });
+        assert_eq!(
+            all.result
+                .expect("alarms.getAll")
+                .as_array()
+                .expect("arr")
+                .len(),
+            1
+        );
+        let cleared = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "alarms.clear".to_string(),
+            args: json!(["a1"]),
+            call_id: 5,
+        });
+        assert_eq!(cleared.result, Ok(json!(true)));
     }
 }
