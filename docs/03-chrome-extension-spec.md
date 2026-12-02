@@ -60,12 +60,12 @@ Alpha covers 9 API groups, enough for ad blockers, dark mode, and simple tools; 
 | `runtime` | Alpha | **Implemented (core in `ml-ext-api`):** `id` (`getId`), `getURL`, `getManifest`, `sendMessage`, `onMessage`; remaining (`connect`, `onInstalled`, `onStartup`, `lastError` shim) with `EventRouter` |
 | `storage` | Alpha | **Implemented (`ml-ext-api`):** `local`, `session`, `sync`, `get`/`set`/`remove`/`clear`/`getBytesInUse`, `onChanged`, MV3 quotas; WAL SQLite per extension (`sync` behaves like `local` until a Sync feature exists) |
 | `i18n` + `_locales` folder | Alpha | `getMessage`, `getUILanguage`, `__MSG_*__` placeholders in the manifest |
-| `action` | Alpha | Icon, badge text/color, title, popup, `onClicked` |
-| `tabs` | Alpha | `query`, `get`, `create`, `update`, `remove`, `sendMessage`, `onUpdated`, `onActivated`, `onRemoved` |
+| `action` | Alpha | **Implemented (`ml-ext-api`):** per-tab/global title, badge text/color, popup (path-validated), enable/disable, `onClicked` + `activeTab` click grant |
+| `tabs` | Alpha | **Implemented (`ml-ext-api` via `TabsHost` trait):** `query`, `get`, `create`, `update`, `remove`, `sendMessage`, MV3 URL/title privacy redaction & URL validation; lifecycle events (`onUpdated`, `onActivated`, `onRemoved`) wire with `EventRouter` |
 | `scripting` + `content_scripts` | Alpha | `executeScript`, `insertCSS`, `registerContentScripts`; depends on hooks H3/H4; H4 is required to close F2 (see Security principles in the Technical Architecture) |
 | `declarativeNetRequest` | Alpha | Static rulesets, dynamic and session rules, `getMatchedRules`, `setExtensionActionOptions`; feeds the shield |
 | `permissions` + `optional_permissions` | Alpha | `request`, `contains`, `remove`, `onAdded`, `onRemoved` |
-| `alarms` | Alpha | Keep firing while the service worker sleeps |
+| `alarms` | Alpha | **Implemented (`ml-ext-api`):** `create`, `get`, `getAll`, `clear`, `clearAll`, `onAlarm` polling, 30 s MV3 floor, 500-alarm cap |
 | `contextMenus` | 1.0 | Right-click menus on pages and the extension icon |
 | `notifications` | 1.0 | OS notifications |
 | `windows` | 1.0 | `getCurrent`, `create`, `update`, `onFocusChanged` |
