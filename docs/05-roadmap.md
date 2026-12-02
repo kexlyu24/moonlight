@@ -65,7 +65,7 @@ A phase only closes when its exit criteria are met; if not, the phase continues 
   - [ ] `chrome.action`
   - [ ] `chrome.tabs`
   - [ ] `chrome.alarms`
-- [x] EventRouter and service worker 30 s idle lifecycle (hook H6 via `OffscreenWorkerHost` in `crates/ml-ext`)
+- [ ] EventRouter and service worker 30 s idle lifecycle (hook H6: core `EventRouter` & `OffscreenWorkerHost` in `crates/ml-ext` complete; Servo `OffscreenRenderingContext` adapter pending)
 - [ ] Content script manager and injection (hooks H3/H4)
 - [ ] Chrome Web Store install dialog and permission prompts
 

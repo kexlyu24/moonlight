@@ -6,9 +6,10 @@
 
 use crate::ManifestV3;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use thiserror::Error;
+use url::Url;
 
 /// Default MV3 service worker idle shutdown timeout in milliseconds (30 seconds).
 pub const SERVICE_WORKER_IDLE_TIMEOUT_MS: u64 = 30_000;
@@ -19,13 +20,23 @@ pub const SERVICE_WORKER_STARTUP_TIMEOUT_MS: u64 = 15_000;
 /// Maximum number of pending events buffered while a service worker is starting.
 pub const MAX_PENDING_EVENTS_PER_EXT: usize = 256;
 
+/// Maximum number of distinct event listeners per context (and persistent worker set).
+pub const MAX_LISTENERS_PER_CONTEXT: usize = 128;
+
+/// Maximum allowed byte length of an extension event name.
+pub const MAX_EVENT_NAME_LEN: usize = 128;
+
 /// Errors returned by [`EventRouter`] and [`OffscreenWorkerHost`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LifecycleError {
     #[error("extension '{0}' is not registered in EventRouter")]
     ExtensionNotRegistered(String),
+    #[error("extension '{0}' is already registered; unregister it before re-registering")]
+    ExtensionAlreadyRegistered(String),
     #[error("context {0} is not registered in EventRouter")]
     ContextNotRegistered(u64),
+    #[error("context {0} is already registered")]
+    ContextAlreadyRegistered(u64),
     #[error("context {ctx_id} does not belong to extension '{ext_id}'")]
     ContextOwnerMismatch { ext_id: String, ctx_id: u64 },
     #[error("invalid extension id: '{0}'")]
@@ -36,6 +47,8 @@ pub enum LifecycleError {
     InvalidEventName(String),
     #[error("service worker contexts are managed exclusively by EventRouter")]
     ManagedContextKind,
+    #[error("listener limit exceeded for '{0}' (limit {MAX_LISTENERS_PER_CONTEXT})")]
+    ListenerLimitExceeded(String),
     #[error(
         "pending event queue for extension '{0}' is full (limit {MAX_PENDING_EVENTS_PER_EXT})"
     )]
@@ -172,12 +185,7 @@ impl OffscreenWorkerHost for InMemoryWorkerHost {
     }
 }
 
-/// Validate `ext_id` and `manifest.background.service_worker`, returning a normalized
-/// `chrome-extension://<ext_id>/<path>` URL.
-pub fn validate_worker_script_url(
-    ext_id: &str,
-    raw_script: &str,
-) -> Result<String, LifecycleError> {
+fn validate_extension_id(ext_id: &str) -> Result<(), LifecycleError> {
     if ext_id.is_empty()
         || !ext_id
             .bytes()
@@ -185,6 +193,45 @@ pub fn validate_worker_script_url(
     {
         return Err(LifecycleError::InvalidExtensionId(ext_id.to_string()));
     }
+    Ok(())
+}
+
+fn is_windows_reserved_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or("");
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Validate `ext_id` and `manifest.background.service_worker`, returning a normalized
+/// `chrome-extension://<ext_id>/<path>` URL verified with [`url::Url::parse`].
+pub fn validate_worker_script_url(
+    ext_id: &str,
+    raw_script: &str,
+) -> Result<String, LifecycleError> {
+    validate_extension_id(ext_id)?;
 
     if raw_script.is_empty()
         || raw_script.chars().any(char::is_control)
@@ -192,15 +239,7 @@ pub fn validate_worker_script_url(
         || raw_script.contains(':')
         || raw_script.contains('?')
         || raw_script.contains('#')
-    {
-        return Err(LifecycleError::InvalidWorkerScript(raw_script.to_string()));
-    }
-
-    let lower = raw_script.to_ascii_lowercase();
-    if lower.contains("%2e")
-        || lower.contains("%2f")
-        || lower.contains("%5c")
-        || lower.contains("%00")
+        || raw_script.contains('%')
     {
         return Err(LifecycleError::InvalidWorkerScript(raw_script.to_string()));
     }
@@ -210,7 +249,13 @@ pub fn validate_worker_script_url(
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." {
+        if seg == ".."
+            || seg.trim().is_empty()
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || seg.starts_with(' ')
+            || is_windows_reserved_name(seg)
+        {
             return Err(LifecycleError::InvalidWorkerScript(raw_script.to_string()));
         }
         segments.push(seg);
@@ -220,17 +265,37 @@ pub fn validate_worker_script_url(
         return Err(LifecycleError::InvalidWorkerScript(raw_script.to_string()));
     }
 
-    Ok(format!(
-        "chrome-extension://{ext_id}/{}",
-        segments.join("/")
-    ))
+    let candidate = format!("chrome-extension://{ext_id}/{}", segments.join("/"));
+    let parsed = Url::parse(&candidate)
+        .map_err(|_| LifecycleError::InvalidWorkerScript(raw_script.to_string()))?;
+    if parsed.scheme() != "chrome-extension"
+        || !parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(ext_id))
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(LifecycleError::InvalidWorkerScript(raw_script.to_string()));
+    }
+
+    Ok(parsed.to_string())
 }
 
+/// Validate an extension event name as a bounded dotted ASCII identifier
+/// (e.g. `storage.onChanged`, `runtime.onInstalled`), rejecting JS punctuation and control chars.
 fn validate_event_name(event_name: &str) -> Result<(), LifecycleError> {
-    if event_name.is_empty()
-        || event_name.chars().any(char::is_control)
-        || event_name.chars().any(char::is_whitespace)
-    {
+    if event_name.is_empty() || event_name.len() > MAX_EVENT_NAME_LEN {
+        return Err(LifecycleError::InvalidEventName(event_name.to_string()));
+    }
+    let mut parts = event_name.split('.');
+    let mut count = 0usize;
+    for part in &mut parts {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(LifecycleError::InvalidEventName(event_name.to_string()));
+        }
+        count = count.saturating_add(1);
+    }
+    if count < 2 {
         return Err(LifecycleError::InvalidEventName(event_name.to_string()));
     }
     Ok(())
@@ -307,18 +372,19 @@ impl EventRouter {
 
     /// Register an extension from its parsed [`ManifestV3`], validating any declared
     /// `background.service_worker` path before accepting registration.
+    ///
+    /// Rejects duplicate registration (`ExtensionAlreadyRegistered`) so active service workers
+    /// cannot be orphaned without first calling [`Self::unregister_extension`].
     pub fn register_extension(
         &mut self,
         ext_id: impl Into<String>,
         manifest: &ManifestV3,
     ) -> Result<(), LifecycleError> {
         let ext_id = ext_id.into();
-        if ext_id.is_empty()
-            || !ext_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Err(LifecycleError::InvalidExtensionId(ext_id));
+        validate_extension_id(&ext_id)?;
+
+        if self.extensions.contains_key(&ext_id) {
+            return Err(LifecycleError::ExtensionAlreadyRegistered(ext_id));
         }
 
         let (worker_script_url, worker) = match &manifest.background {
@@ -406,7 +472,10 @@ impl EventRouter {
         if !self.extensions.contains_key(ext_id) {
             return Err(LifecycleError::ExtensionNotRegistered(ext_id.to_string()));
         }
-        if self.contexts.contains_key(&ctx_id) {
+        if let Some(existing) = self.contexts.get(&ctx_id) {
+            if existing.ext_id == ext_id {
+                return Err(LifecycleError::ContextAlreadyRegistered(ctx_id));
+            }
             return Err(LifecycleError::ContextOwnerMismatch {
                 ext_id: ext_id.to_string(),
                 ctx_id,
@@ -453,7 +522,8 @@ impl EventRouter {
     }
 
     /// Register an event listener for `(ext_id, ctx_id)`.
-    /// Listeners registered by a `ServiceWorker` are persisted so future events wake the worker.
+    /// Listeners registered by a `ServiceWorker` are persisted (up to [`MAX_LISTENERS_PER_CONTEXT`])
+    /// so future events wake the worker even after 30 s idle shutdown.
     pub fn register_listener(
         &mut self,
         ext_id: &str,
@@ -461,7 +531,7 @@ impl EventRouter {
         event_name: &str,
     ) -> Result<(), LifecycleError> {
         validate_event_name(event_name)?;
-        let Some(rec) = self.contexts.get_mut(&ctx_id) else {
+        let Some(rec) = self.contexts.get(&ctx_id) else {
             return Err(LifecycleError::ContextNotRegistered(ctx_id));
         };
         if rec.ext_id != ext_id {
@@ -470,8 +540,26 @@ impl EventRouter {
                 ctx_id,
             });
         }
-        rec.listeners.insert(event_name.to_string());
-        if rec.kind == ContextKind::ServiceWorker {
+        if !rec.listeners.contains(event_name) && rec.listeners.len() >= MAX_LISTENERS_PER_CONTEXT {
+            return Err(LifecycleError::ListenerLimitExceeded(format!(
+                "context {ctx_id}"
+            )));
+        }
+        let is_worker = rec.kind == ContextKind::ServiceWorker;
+        if is_worker {
+            if let Some(entry) = self.extensions.get(ext_id) {
+                if !entry.persistent_worker_events.contains(event_name)
+                    && entry.persistent_worker_events.len() >= MAX_LISTENERS_PER_CONTEXT
+                {
+                    return Err(LifecycleError::ListenerLimitExceeded(ext_id.to_string()));
+                }
+            }
+        }
+
+        if let Some(rec_mut) = self.contexts.get_mut(&ctx_id) {
+            rec_mut.listeners.insert(event_name.to_string());
+        }
+        if is_worker {
             if let Some(entry) = self.extensions.get_mut(ext_id) {
                 entry
                     .persistent_worker_events
@@ -488,6 +576,7 @@ impl EventRouter {
         ctx_id: u64,
         event_name: &str,
     ) -> Result<(), LifecycleError> {
+        validate_event_name(event_name)?;
         let Some(rec) = self.contexts.get_mut(&ctx_id) else {
             return Err(LifecycleError::ContextNotRegistered(ctx_id));
         };
@@ -507,7 +596,8 @@ impl EventRouter {
     }
 
     /// Transition a `Starting` service worker to `Running` and flush all buffered events FIFO.
-    /// Returns the number of queued events delivered.
+    /// Delivers all remaining queued events best-effort even if one delivery fails, returning
+    /// the first host error if any delivery failed, or the delivered count on full success.
     pub fn mark_worker_ready(
         &mut self,
         ext_id: &str,
@@ -540,9 +630,19 @@ impl EventRouter {
         };
 
         let mut delivered_count = 0usize;
+        let mut first_err: Option<LifecycleError> = None;
         for ev in pending {
-            host.deliver_event(ctx_id, &ev.event_name, &ev.args)?;
-            delivered_count = delivered_count.saturating_add(1);
+            match host.deliver_event(ctx_id, &ev.event_name, &ev.args) {
+                Ok(()) => delivered_count = delivered_count.saturating_add(1),
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+            }
+        }
+        if let Some(err) = first_err {
+            return Err(err);
         }
         Ok(delivered_count)
     }
@@ -564,6 +664,10 @@ impl EventRouter {
 
     /// Dispatch an event to all matching live contexts of `ext_id`, waking its service worker
     /// via `host` if stopped and eligible.
+    ///
+    /// A delivery failure to one stale page context does not prevent delivery to remaining
+    /// contexts or waking the service worker; the first host error (if any) is returned after
+    /// all targets are attempted.
     pub fn dispatch_event(
         &mut self,
         ext_id: &str,
@@ -577,7 +681,9 @@ impl EventRouter {
             return Err(LifecycleError::ExtensionNotRegistered(ext_id.to_string()));
         }
 
-        // 1. Deliver immediately to live non-worker contexts (popups, options, content scripts).
+        let mut first_err: Option<LifecycleError> = None;
+
+        // 1. Deliver best-effort to all live non-worker contexts (popups, options, content scripts).
         let mut page_targets: Vec<u64> = self
             .contexts
             .iter()
@@ -594,78 +700,90 @@ impl EventRouter {
             .collect();
         page_targets.sort_unstable();
         for ctx_id in page_targets {
-            host.deliver_event(ctx_id, event_name, &args)?;
+            if let Err(err) = host.deliver_event(ctx_id, event_name, &args) {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
         }
 
         // 2. Route to service worker (deliver if running, queue if starting, spawn if stopped).
-        let Some(entry) = self.extensions.get_mut(ext_id) else {
-            return Ok(());
-        };
-        let Some(script_url) = entry.worker_script_url.clone() else {
-            return Ok(());
-        };
+        if let Some(entry) = self.extensions.get_mut(ext_id) {
+            if let Some(script_url) = entry.worker_script_url.clone() {
+                let interested = is_default_wake_event(event_name)
+                    || entry.persistent_worker_events.contains(event_name);
 
-        let interested = is_default_wake_event(event_name)
-            || entry.persistent_worker_events.contains(event_name);
-
-        match &mut entry.worker {
-            WorkerSlot::NotConfigured => {}
-            WorkerSlot::Running {
-                ctx_id,
-                last_activity_ms,
-            } => {
-                let worker_ctx = *ctx_id;
-                let has_live_listener = self
-                    .contexts
-                    .get(&worker_ctx)
-                    .is_some_and(|c| c.listeners.contains(event_name));
-                if interested || has_live_listener {
-                    *last_activity_ms = (*last_activity_ms).max(now_ms);
-                    host.deliver_event(worker_ctx, event_name, &args)?;
-                }
-            }
-            WorkerSlot::Starting { pending_events, .. } => {
-                if interested {
-                    if pending_events.len() >= MAX_PENDING_EVENTS_PER_EXT {
-                        return Err(LifecycleError::PendingQueueFull(ext_id.to_string()));
-                    }
-                    pending_events.push_back(QueuedEvent {
-                        event_name: event_name.to_string(),
-                        args,
-                    });
-                }
-            }
-            WorkerSlot::Stopped => {
-                if interested {
-                    let ctx_id = host.spawn_worker(ext_id, &script_url)?;
-                    if self.contexts.contains_key(&ctx_id) {
-                        let _ = host.terminate_worker(ctx_id);
-                        return Err(LifecycleError::HostError(format!(
-                            "host returned duplicate context id {ctx_id}"
-                        )));
-                    }
-                    self.contexts.insert(
+                match &mut entry.worker {
+                    WorkerSlot::NotConfigured => {}
+                    WorkerSlot::Running {
                         ctx_id,
-                        ContextRecord {
-                            ext_id: ext_id.to_string(),
-                            kind: ContextKind::ServiceWorker,
-                            listeners: BTreeSet::new(),
-                        },
-                    );
-                    let mut pending_events = VecDeque::new();
-                    pending_events.push_back(QueuedEvent {
-                        event_name: event_name.to_string(),
-                        args,
-                    });
-                    entry.worker = WorkerSlot::Starting {
-                        ctx_id,
-                        started_at_ms: now_ms,
-                        pending_events,
-                    };
+                        last_activity_ms,
+                    } => {
+                        let worker_ctx = *ctx_id;
+                        let has_live_listener = self
+                            .contexts
+                            .get(&worker_ctx)
+                            .is_some_and(|c| c.listeners.contains(event_name));
+                        if interested || has_live_listener {
+                            match host.deliver_event(worker_ctx, event_name, &args) {
+                                Ok(()) => {
+                                    *last_activity_ms = (*last_activity_ms).max(now_ms);
+                                }
+                                Err(err) => {
+                                    if first_err.is_none() {
+                                        first_err = Some(err);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    WorkerSlot::Starting { pending_events, .. } => {
+                        if interested {
+                            if pending_events.len() >= MAX_PENDING_EVENTS_PER_EXT {
+                                return Err(LifecycleError::PendingQueueFull(ext_id.to_string()));
+                            }
+                            pending_events.push_back(QueuedEvent {
+                                event_name: event_name.to_string(),
+                                args,
+                            });
+                        }
+                    }
+                    WorkerSlot::Stopped => {
+                        if interested {
+                            let ctx_id = host.spawn_worker(ext_id, &script_url)?;
+                            if self.contexts.contains_key(&ctx_id) {
+                                // Do NOT terminate `ctx_id`: it belongs to an already-live context.
+                                return Err(LifecycleError::HostError(format!(
+                                    "host returned duplicate context id {ctx_id}"
+                                )));
+                            }
+                            self.contexts.insert(
+                                ctx_id,
+                                ContextRecord {
+                                    ext_id: ext_id.to_string(),
+                                    kind: ContextKind::ServiceWorker,
+                                    listeners: BTreeSet::new(),
+                                },
+                            );
+                            let mut pending_events = VecDeque::new();
+                            pending_events.push_back(QueuedEvent {
+                                event_name: event_name.to_string(),
+                                args,
+                            });
+                            entry.worker = WorkerSlot::Starting {
+                                ctx_id,
+                                started_at_ms: now_ms,
+                                pending_events,
+                            };
+                        }
+                    }
                 }
             }
         }
 
+        if let Some(err) = first_err {
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -758,17 +876,13 @@ impl EventRouter {
         }
         Ok(terminated)
     }
-
-    /// Build a standard `runtime.onStartup` detail payload helper for callers.
-    pub fn startup_event_payload() -> Value {
-        json!([])
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parse_manifest;
+    use serde_json::json;
 
     fn worker_manifest(script: &str) -> ManifestV3 {
         let raw = json!({
@@ -781,8 +895,18 @@ mod tests {
         parse_manifest(&raw).expect("valid MV3 JSON")
     }
 
+    fn page_only_manifest() -> ManifestV3 {
+        let raw = json!({
+            "manifest_version": 3,
+            "name": "Page Only Ext",
+            "version": "1.0.0"
+        })
+        .to_string();
+        parse_manifest(&raw).expect("valid MV3 JSON")
+    }
+
     #[test]
-    fn test_worker_script_validation_rejects_unsafe_paths() {
+    fn test_worker_script_and_id_and_event_name_validation() {
         let ext_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         assert_eq!(
             validate_worker_script_url(ext_id, "bg/worker.js").expect("valid"),
@@ -801,7 +925,11 @@ mod tests {
             "bg\\sw.js",
             "sw\t.js",
             "sw.js?x=1",
+            "sw.js%3fx=1",
             "%2e%2e/sw.js",
+            "sw.js.",
+            "CON.js",
+            "   ",
         ];
         let mut router = EventRouter::new();
         for bad in bad_scripts {
@@ -814,6 +942,37 @@ mod tests {
                 "worker script '{bad}' must be rejected"
             );
         }
+
+        // Invalid extension IDs rejected
+        for bad_id in ["", "good@evil.com", "a/b", "bad\nid"] {
+            assert!(matches!(
+                router.register_extension(bad_id, &page_only_manifest()),
+                Err(LifecycleError::InvalidExtensionId(_))
+            ));
+        }
+
+        // Invalid event names rejected (JS injection punctuation, single segment, empty)
+        router
+            .register_extension(ext_id, &page_only_manifest())
+            .expect("register");
+        router
+            .register_context(ext_id, 1, ContextKind::ExtensionPage)
+            .expect("ctx");
+        for bad_ev in [
+            "",
+            "noDot",
+            "runtime.onMessage();alert(1)",
+            "runtime.'quote'",
+            "a..b",
+        ] {
+            assert!(
+                matches!(
+                    router.register_listener(ext_id, 1, bad_ev),
+                    Err(LifecycleError::InvalidEventName(_))
+                ),
+                "event name '{bad_ev}' must be rejected"
+            );
+        }
     }
 
     #[test]
@@ -824,6 +983,14 @@ mod tests {
         router
             .register_extension(ext_id, &worker_manifest("sw.js"))
             .expect("register");
+
+        // Duplicate registration must fail so active workers are never orphaned
+        assert_eq!(
+            router.register_extension(ext_id, &worker_manifest("sw.js")),
+            Err(LifecycleError::ExtensionAlreadyRegistered(
+                ext_id.to_string()
+            ))
+        );
 
         assert_eq!(
             router.worker_status(ext_id).expect("status"),
@@ -869,6 +1036,11 @@ mod tests {
         assert_eq!(host.delivered[0].args[0]["reason"], json!("install"));
         assert_eq!(host.delivered[1].event_name, "alarms.onAlarm");
 
+        // Register persistent custom listener on the service worker
+        router
+            .register_listener(ext_id, worker_ctx, "tabs.onUpdated")
+            .expect("register persistent worker listener");
+
         // Activity at 20s keeps worker alive at 45s (only 25s idle)
         router.record_activity(ext_id, 20_000).expect("activity");
         assert!(router
@@ -885,37 +1057,82 @@ mod tests {
             ServiceWorkerStatus::Stopped
         );
 
-        // Subsequent event cleanly wakes a new worker
+        // Non-registered custom event does NOT wake stopped worker
         router
-            .emit_startup(ext_id, 60_000, &mut host)
-            .expect("re-wake on startup");
+            .dispatch_event(ext_id, "tabs.onRemoved", vec![json!(1)], 55_000, &mut host)
+            .expect("unsubscribed event");
+        assert_eq!(host.spawned.len(), 1);
+
+        // Persistent custom listener ("tabs.onUpdated") DOES wake stopped worker
+        router
+            .dispatch_event(ext_id, "tabs.onUpdated", vec![json!(1)], 60_000, &mut host)
+            .expect("wake on persistent listener");
         assert_eq!(host.spawned.len(), 2);
-        assert!(matches!(
-            router.worker_status(ext_id).expect("re-starting"),
-            ServiceWorkerStatus::Starting { .. }
-        ));
+        let worker_ctx_2 = match router.worker_status(ext_id).expect("re-starting") {
+            ServiceWorkerStatus::Starting { ctx_id, .. } => ctx_id,
+            other => panic!("expected Starting, got {other:?}"),
+        };
+
+        // Unregistering persistent listener stops future wakes after worker stops
+        router
+            .mark_worker_ready(ext_id, worker_ctx_2, 61_000, &mut host)
+            .expect("ready 2");
+        router
+            .unregister_listener(ext_id, worker_ctx_2, "tabs.onUpdated")
+            .expect("unregister listener");
+        router
+            .unregister_context(ext_id, worker_ctx_2)
+            .expect("unregister worker ctx");
+        assert_eq!(
+            router.worker_status(ext_id).expect("stopped on ctx close"),
+            ServiceWorkerStatus::Stopped
+        );
+        router
+            .dispatch_event(ext_id, "tabs.onUpdated", vec![json!(2)], 62_000, &mut host)
+            .expect("no wake after unregister");
+        assert_eq!(host.spawned.len(), 2);
     }
 
     #[test]
-    fn test_cross_extension_isolation_and_extension_page_delivery() {
+    fn test_cross_extension_isolation_page_only_and_mark_ready_guard() {
         let mut router = EventRouter::new();
         let mut host = InMemoryWorkerHost::new();
         let ext_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let ext_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let ext_page_only = "dddddddddddddddddddddddddddddddd";
         router
             .register_extension(ext_a, &worker_manifest("sw.js"))
             .expect("register A");
         router
             .register_extension(ext_b, &worker_manifest("sw.js"))
             .expect("register B");
+        router
+            .register_extension(ext_page_only, &page_only_manifest())
+            .expect("register page-only");
 
-        // Register popup page context for ext_a
+        assert_eq!(
+            router.worker_status(ext_page_only).expect("status"),
+            ServiceWorkerStatus::NotConfigured
+        );
+
+        // Register popup page context for ext_a & ext_page_only
         router
             .register_context(ext_a, 10, ContextKind::ExtensionPage)
             .expect("register popup");
+        assert_eq!(
+            router.register_context(ext_a, 10, ContextKind::ExtensionPage),
+            Err(LifecycleError::ContextAlreadyRegistered(10))
+        );
         router
             .register_listener(ext_a, 10, "storage.onChanged")
             .expect("register listener");
+
+        router
+            .register_context(ext_page_only, 20, ContextKind::ExtensionPage)
+            .expect("register page-only popup");
+        router
+            .register_listener(ext_page_only, 20, "storage.onChanged")
+            .expect("register page-only listener");
 
         // ext_b cannot hijack ext_a's context 10
         assert!(matches!(
@@ -927,7 +1144,7 @@ mod tests {
             Err(LifecycleError::ContextOwnerMismatch { .. })
         ));
 
-        // Dispatching storage.onChanged on ext_a delivers to popup 10 and wakes ext_a's worker only
+        // Dispatching storage.onChanged on ext_a wakes ext_a's worker only
         router
             .dispatch_event(
                 ext_a,
@@ -937,22 +1154,54 @@ mod tests {
                 &mut host,
             )
             .expect("dispatch");
-        assert_eq!(host.delivered.len(), 1);
-        assert_eq!(host.delivered[0].ctx_id, 10);
-        assert_eq!(
-            router.worker_status(ext_b).expect("ext_b untouched"),
-            ServiceWorkerStatus::Stopped
-        );
+        let worker_a = match router.worker_status(ext_a).expect("status") {
+            ServiceWorkerStatus::Starting { ctx_id, .. } => ctx_id,
+            other => panic!("expected Starting, got {other:?}"),
+        };
+
+        // ext_b cannot call mark_worker_ready with ext_a's ctx_id
+        assert!(matches!(
+            router.mark_worker_ready(ext_b, worker_a, 1_100, &mut host),
+            Err(LifecycleError::ContextOwnerMismatch { .. })
+        ));
+
+        // Page-only extension delivers to context 20 without spawning any worker
+        let spawned_before = host.spawned.len();
+        router
+            .dispatch_event(
+                ext_page_only,
+                "storage.onChanged",
+                vec![json!({}), json!("local")],
+                1_200,
+                &mut host,
+            )
+            .expect("dispatch page-only");
+        assert_eq!(host.spawned.len(), spawned_before);
+        assert!(host.delivered.iter().any(|d| d.ctx_id == 20));
     }
 
     #[test]
-    fn test_pending_queue_cap_stuck_startup_and_unregister_cleanup() {
+    fn test_caps_partial_delivery_resilience_stuck_startup_and_unregister() {
         let mut router = EventRouter::new();
         let mut host = InMemoryWorkerHost::new();
         let ext_id = "cccccccccccccccccccccccccccccccc";
         router
             .register_extension(ext_id, &worker_manifest("sw.js"))
             .expect("register");
+
+        // Enforce listener limit per context
+        router
+            .register_context(ext_id, 5, ContextKind::ExtensionPage)
+            .expect("ctx");
+        for i in 0..MAX_LISTENERS_PER_CONTEXT {
+            router
+                .register_listener(ext_id, 5, &format!("custom.event_{i}"))
+                .expect("within listener cap");
+        }
+        assert!(matches!(
+            router.register_listener(ext_id, 5, "custom.overflow"),
+            Err(LifecycleError::ListenerLimitExceeded(_))
+        ));
 
         // Fill pending queue to MAX_PENDING_EVENTS_PER_EXT while worker stays Starting
         for i in 0..MAX_PENDING_EVENTS_PER_EXT {
@@ -981,18 +1230,58 @@ mod tests {
             ServiceWorkerStatus::Stopped
         );
 
-        // Wake again and unregister -> terminates active worker cleanly
+        // Failing delivery to a stale page context must STILL wake the service worker
+        struct FailingPageHost {
+            inner: InMemoryWorkerHost,
+            fail_ctx: u64,
+        }
+        impl OffscreenWorkerHost for FailingPageHost {
+            fn spawn_worker(
+                &mut self,
+                ext_id: &str,
+                script_url: &str,
+            ) -> Result<u64, LifecycleError> {
+                self.inner.spawn_worker(ext_id, script_url)
+            }
+            fn deliver_event(
+                &mut self,
+                ctx_id: u64,
+                event_name: &str,
+                args: &[Value],
+            ) -> Result<(), LifecycleError> {
+                if ctx_id == self.fail_ctx {
+                    return Err(LifecycleError::HostError("stale popup closed".to_string()));
+                }
+                self.inner.deliver_event(ctx_id, event_name, args)
+            }
+            fn terminate_worker(&mut self, ctx_id: u64) -> Result<(), LifecycleError> {
+                self.inner.terminate_worker(ctx_id)
+            }
+        }
+
         router
-            .emit_startup(ext_id, 50_000, &mut host)
-            .expect("wake before unregister");
+            .register_context(ext_id, 6, ContextKind::ExtensionPage)
+            .expect("stale popup");
+        router
+            .register_listener(ext_id, 6, "runtime.onStartup")
+            .expect("stale popup listener");
+        let mut flaky = FailingPageHost {
+            inner: InMemoryWorkerHost::new(),
+            fail_ctx: 6,
+        };
+        let err = router.emit_startup(ext_id, 50_000, &mut flaky);
+        assert!(matches!(err, Err(LifecycleError::HostError(_))));
+        // Worker MUST still have spawned despite stale popup error
         let active_ctx = match router.worker_status(ext_id).expect("status") {
             ServiceWorkerStatus::Starting { ctx_id, .. } => ctx_id,
-            other => panic!("expected Starting, got {other:?}"),
+            other => panic!("expected Starting despite stale popup, got {other:?}"),
         };
+
+        // Unregister terminates active worker cleanly
         assert!(router
-            .unregister_extension(ext_id, &mut host)
+            .unregister_extension(ext_id, &mut flaky)
             .expect("unregister"));
-        assert!(host.terminated.contains(&active_ctx));
+        assert!(flaky.inner.terminated.contains(&active_ctx));
         assert!(matches!(
             router.worker_status(ext_id),
             Err(LifecycleError::ExtensionNotRegistered(_))
