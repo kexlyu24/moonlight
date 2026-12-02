@@ -333,5 +333,67 @@ mod tests {
             unknown.result,
             Err(ApiError::UnknownApi("fontSettings.getFont".to_string()))
         );
+
+        // Unregistering extension revokes dispatch access
+        assert!(dispatcher.unregister_extension(ext_id));
+        assert!(!dispatcher.unregister_extension(ext_id));
+        let after_unreg = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "runtime.getId".to_string(),
+            args: json!([]),
+            call_id: 101,
+        });
+        assert_eq!(
+            after_unreg.result,
+            Err(ApiError::ExtensionNotRegistered(ext_id.to_string()))
+        );
+    }
+
+    #[test]
+    fn test_optional_storage_permission_grant_unlocks_storage() {
+        let manifest_raw = r#"{
+            "manifest_version": 3,
+            "name": "Optional Storage Ext",
+            "version": "1.0.0",
+            "permissions": [],
+            "optional_permissions": ["storage"]
+        }"#;
+        let manifest = parse_manifest(manifest_raw).expect("valid MV3 manifest");
+        let storage = ExtensionStorage::open_in_memory().expect("in-memory storage");
+        let ext_id = "dddddddddddddddddddddddddddddddd";
+        let ctx = ExtensionContext::new(ext_id, manifest, storage).expect("build context");
+
+        let mut dispatcher = ApiDispatcher::new();
+        dispatcher.register_extension(ctx);
+
+        // Denied before optional grant
+        let denied = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "storage.local.set".to_string(),
+            args: json!([{ "k": 1 }]),
+            call_id: 20,
+        });
+        assert!(matches!(denied.result, Err(ApiError::PermissionDenied(_))));
+
+        // Grant optional "storage" permission via Rust PermissionGate
+        let granted = dispatcher
+            .get_extension_mut(ext_id)
+            .expect("registered context")
+            .permissions_mut()
+            .grant_optional_api("storage");
+        assert!(granted);
+
+        // Now allowed
+        let allowed = dispatcher.dispatch(&ApiCall {
+            ext_id: ext_id.to_string(),
+            ctx_id: 1,
+            api: "storage.local.set".to_string(),
+            args: json!([{ "k": 1 }]),
+            call_id: 21,
+        });
+        assert_eq!(allowed.result, Ok(Value::Null));
+        assert_eq!(allowed.events.len(), 1);
     }
 }

@@ -9,23 +9,21 @@ use serde_json::{json, Value};
 
 /// Normalize an extension-relative resource path into a safe `chrome-extension://<ext_id>/<path>` URL.
 ///
-/// Rejects path traversal (`..`), backslashes, NUL bytes, and scheme injection (`:` in the path portion).
+/// Rejects invalid extension IDs, ASCII control characters (including tab/CR/LF/NUL),
+/// backslashes, scheme injection (`:` in the path portion), and literal or percent-encoded
+/// path traversal / separators (`..`, `%2e`, `%2f`, `%5c`, `%00`).
 pub fn normalize_extension_url(ext_id: &str, raw_path: &str) -> Result<String, ApiError> {
     if ext_id.is_empty()
-        || ext_id.contains('/')
-        || ext_id.contains('\\')
-        || ext_id.contains(':')
-        || ext_id.contains('?')
-        || ext_id.contains('#')
-        || ext_id.contains('\0')
-        || ext_id.chars().any(char::is_whitespace)
+        || !ext_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
         return Err(ApiError::InvalidArguments(format!(
             "invalid extension id: '{ext_id}'"
         )));
     }
 
-    if raw_path.contains('\0') || raw_path.contains('\\') {
+    if raw_path.chars().any(char::is_control) || raw_path.contains('\\') {
         return Err(ApiError::InvalidArguments(format!(
             "unsafe extension resource path: '{raw_path}'"
         )));
@@ -38,6 +36,17 @@ pub fn normalize_extension_url(ext_id: &str, raw_path: &str) -> Result<String, A
     if path_part.contains(':') {
         return Err(ApiError::InvalidArguments(format!(
             "extension resource path must be relative: '{raw_path}'"
+        )));
+    }
+
+    let lower_path = path_part.to_ascii_lowercase();
+    if lower_path.contains("%2e")
+        || lower_path.contains("%2f")
+        || lower_path.contains("%5c")
+        || lower_path.contains("%00")
+    {
+        return Err(ApiError::InvalidArguments(format!(
+            "percent-encoded traversal or separator is not allowed in chrome.runtime.getURL: '{raw_path}'"
         )));
     }
 
@@ -168,6 +177,14 @@ mod tests {
         let bad_paths = [
             "../secret.json",
             "/a/../../b.js",
+            ".\t./secret.json",
+            ".\n./secret.json",
+            ".\r./secret.json",
+            "%2e%2e/secret.json",
+            "%2E%2E/secret.json",
+            "a%2f..%2fb.js",
+            "a%5cb.js",
+            "a%00b.js",
             "https://evil.example/payload.js",
             "javascript:alert(1)",
             "dir\\file.js",
@@ -180,6 +197,16 @@ mod tests {
                     Err(ApiError::InvalidArguments(_))
                 ),
                 "path '{bad}' should be rejected"
+            );
+        }
+
+        for bad_id in ["", "good@evil.com", "abc%2fdef", "bad\nid", "a/b"] {
+            assert!(
+                matches!(
+                    normalize_extension_url(bad_id, "popup.html"),
+                    Err(ApiError::InvalidArguments(_))
+                ),
+                "ext_id '{bad_id}' should be rejected"
             );
         }
     }
