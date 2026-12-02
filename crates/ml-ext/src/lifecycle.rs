@@ -771,14 +771,13 @@ mod tests {
     use crate::parse_manifest;
 
     fn worker_manifest(script: &str) -> ManifestV3 {
-        let raw = format!(
-            r#"{{
-                "manifest_version": 3,
-                "name": "Worker Ext",
-                "version": "1.0.0",
-                "background": {{ "service_worker": "{script}" }}
-            }}"#
-        );
+        let raw = json!({
+            "manifest_version": 3,
+            "name": "Worker Ext",
+            "version": "1.0.0",
+            "background": { "service_worker": script }
+        })
+        .to_string();
         parse_manifest(&raw).expect("valid MV3 JSON")
     }
 
