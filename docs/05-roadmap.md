@@ -60,11 +60,11 @@ A phase only closes when its exit criteria are met; if not, the phase continues 
 - [x] `PermissionGate` & `MatchPattern`: permission checking in Rust for API permissions, host permissions, `activeTab` temporary grants, and user site restrictions (`crates/ml-ext`)
 - [x] CRX3 package verification (`CrxVerifier`) and hardened ZIP unpacking (`unpack_verified_crx`) with MV3 manifest validation (`crates/ml-ext`)
 - [ ] Alpha `chrome.*` APIs implementation (`crates/ml-ext-api`):
-  - [ ] `chrome.runtime`
-  - [ ] `chrome.storage` (SQLite-backed per extension)
-  - [ ] `chrome.action`
-  - [ ] `chrome.tabs`
-  - [ ] `chrome.alarms`
+  - [x] `chrome.runtime` (`getId`, `getURL`, `getManifest`, `sendMessage`, `onMessage` event)
+  - [x] `chrome.storage` (WAL SQLite-backed `local`/`sync`, in-memory `session`, MV3 quotas, `onChanged`)
+  - [x] `chrome.action` (per-tab/global title, badge text/color, popup, enable/disable, `onClicked` + `activeTab`)
+  - [x] `chrome.tabs` (`TabsHost` trait, `query`/`get`/`create`/`update`/`remove`/`sendMessage`, MV3 privacy redaction)
+  - [x] `chrome.alarms` (`create`/`get`/`getAll`/`clear`/`clearAll`, `onAlarm` polling, 30 s floor, 500-alarm cap)
 - [ ] EventRouter and service worker 30 s idle lifecycle (hook H6: core `EventRouter` & `OffscreenWorkerHost` in `crates/ml-ext` complete; Servo `OffscreenRenderingContext` adapter pending)
 - [ ] Content script manager and injection (hooks H3/H4)
 - [ ] Chrome Web Store install dialog and permission prompts
