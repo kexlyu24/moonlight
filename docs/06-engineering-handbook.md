@@ -129,6 +129,6 @@ Goal of the first steps: a live repo, green CI, and one Moonlight window showing
   - [x] `chrome.action` (per-tab/global title, badge text/color, popup, enable/disable, `onClicked` + `activeTab`)
   - [x] `chrome.tabs` (`TabsHost` trait, `query`/`get`/`create`/`update`/`remove`/`sendMessage`, MV3 privacy redaction)
   - [x] `chrome.alarms` (`create`/`get`/`getAll`/`clear`/`clearAll`, `onAlarm` polling, 30 s floor, 500-alarm cap)
-- [ ] EventRouter and service worker lifecycle (hook H6)
+- [ ] EventRouter and service worker 30 s idle lifecycle (hook H6: core `EventRouter` & `OffscreenWorkerHost` in `crates/ml-ext` complete; Servo `OffscreenRenderingContext` adapter pending)
 - [ ] Content script manager and injection (hooks H3/H4)
 - [ ] Chrome Web Store install dialog and permission prompts

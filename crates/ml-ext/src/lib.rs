@@ -3,6 +3,9 @@
 pub mod crx;
 pub use crx::*;
 
+pub mod lifecycle;
+pub use lifecycle::*;
+
 pub mod match_pattern;
 pub use match_pattern::*;
 
