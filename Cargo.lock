@@ -4169,6 +4169,11 @@ name = "ml-ext-api"
 version = "0.1.0"
 dependencies = [
  "ml-ext",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
