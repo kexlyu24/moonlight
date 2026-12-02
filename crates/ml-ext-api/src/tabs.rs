@@ -140,16 +140,17 @@ impl TabsHost for InMemoryTabsHost {
     }
 
     fn update_tab(&mut self, tab_id: u64, opts: TabUpdateOptions) -> Result<TabInfo, ApiError> {
+        let Some(target_idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return Err(ApiError::InvalidArguments(format!(
+                "no tab with id {tab_id}"
+            )));
+        };
         if opts.active == Some(true) {
             for t in &mut self.tabs {
                 t.active = t.id == tab_id;
             }
         }
-        let tab = self
-            .tabs
-            .iter_mut()
-            .find(|t| t.id == tab_id)
-            .ok_or_else(|| ApiError::InvalidArguments(format!("no tab with id {tab_id}")))?;
+        let tab = &mut self.tabs[target_idx];
         if let Some(url) = opts.url {
             tab.url = Some(url);
         }
@@ -227,6 +228,14 @@ pub fn validate_navigation_url(ext_id: &str, raw_url: &str) -> Result<String, Ap
     match parsed.scheme() {
         "http" | "https" => Ok(parsed.to_string()),
         "chrome-extension" => {
+            if !parsed.username().is_empty()
+                || parsed.password().is_some()
+                || parsed.port().is_some()
+            {
+                return Err(ApiError::InvalidArguments(
+                    "chrome-extension:// URLs may not contain userinfo or ports".to_string(),
+                ));
+            }
             let host = parsed.host_str().unwrap_or("");
             if !host.eq_ignore_ascii_case(ext_id) {
                 return Err(ApiError::InvalidArguments(
@@ -247,6 +256,13 @@ pub fn validate_navigation_url(ext_id: &str, raw_url: &str) -> Result<String, Ap
     }
 }
 
+/// Side-effect reported to [`crate::ApiDispatcher`] when a `chrome.tabs` call navigates or closes tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TabMutation {
+    Navigated(u64),
+    Removed(Vec<u64>),
+}
+
 pub(crate) fn handle_tabs_call(
     ext_id: &str,
     ctx_id: u64,
@@ -254,7 +270,7 @@ pub(crate) fn handle_tabs_call(
     host: &mut dyn TabsHost,
     method: &str,
     args: &Value,
-) -> Result<(Value, Vec<ExtensionEvent>), ApiError> {
+) -> Result<(Value, Vec<ExtensionEvent>, Option<TabMutation>), ApiError> {
     let arr = match args {
         Value::Null => &[][..],
         Value::Array(items) => items.as_slice(),
@@ -276,7 +292,7 @@ pub(crate) fn handle_tabs_call(
             let redacted = redact_tab(permissions, tab);
             let val = serde_json::to_value(redacted)
                 .map_err(|e| ApiError::InvalidArguments(format!("serialize tab: {e}")))?;
-            Ok((val, Vec::new()))
+            Ok((val, Vec::new(), None))
         }
         "query" => {
             let query_obj = arr.first().and_then(Value::as_object).ok_or_else(|| {
@@ -342,7 +358,7 @@ pub(crate) fn handle_tabs_call(
 
             let val = serde_json::to_value(matched)
                 .map_err(|e| ApiError::InvalidArguments(format!("serialize tabs: {e}")))?;
-            Ok((val, Vec::new()))
+            Ok((val, Vec::new(), None))
         }
         "create" => {
             let props = arr.first().and_then(Value::as_object).ok_or_else(|| {
@@ -371,7 +387,7 @@ pub(crate) fn handle_tabs_call(
             })?;
             let val = serde_json::to_value(redact_tab(permissions, created))
                 .map_err(|e| ApiError::InvalidArguments(format!("serialize tab: {e}")))?;
-            Ok((val, Vec::new()))
+            Ok((val, Vec::new(), None))
         }
         "update" => {
             // Chrome accepts update(updateProperties) or update(tabId, updateProperties)
@@ -415,6 +431,7 @@ pub(crate) fn handle_tabs_call(
                     Some(validate_navigation_url(ext_id, s)?)
                 }
             };
+            let navigated = url.is_some();
             let active = parse_opt_bool(props, "active", "tabs.update")?;
             let pinned = parse_opt_bool(props, "pinned", "tabs.update")?;
 
@@ -428,7 +445,12 @@ pub(crate) fn handle_tabs_call(
             )?;
             let val = serde_json::to_value(redact_tab(permissions, updated))
                 .map_err(|e| ApiError::InvalidArguments(format!("serialize tab: {e}")))?;
-            Ok((val, Vec::new()))
+            let mutation = if navigated {
+                Some(TabMutation::Navigated(tab_id))
+            } else {
+                None
+            };
+            Ok((val, Vec::new(), mutation))
         }
         "remove" => {
             let tab_ids = match arr.first() {
@@ -459,7 +481,7 @@ pub(crate) fn handle_tabs_call(
                 }
             };
             host.remove_tabs(&tab_ids)?;
-            Ok((Value::Null, Vec::new()))
+            Ok((Value::Null, Vec::new(), Some(TabMutation::Removed(tab_ids))))
         }
         "sendMessage" => {
             let tab_id = arr.first().and_then(Value::as_u64).ok_or_else(|| {
@@ -483,7 +505,7 @@ pub(crate) fn handle_tabs_call(
                 event_name: "tabs.onMessage".to_string(),
                 args: vec![json!(tab_id), message, sender],
             };
-            Ok((Value::Null, vec![event]))
+            Ok((Value::Null, vec![event], None))
         }
         _ => Err(ApiError::UnknownApi(format!("tabs.{method}"))),
     }
@@ -577,14 +599,14 @@ mod tests {
         let gate = gate_with("[]", r#"["https://public.example/*"]"#);
 
         // tabs.get on secret.example must redact url & title
-        let (got, _) =
+        let (got, _, _) =
             handle_tabs_call(ext_id, 1, &gate, &mut host, "get", &json!([t1])).expect("tabs.get");
         assert_eq!(got["id"], json!(t1));
         assert!(got.get("url").is_none());
         assert!(got.get("title").is_none());
 
         // Probing secret.example via tabs.query({ url }) must return empty array
-        let (probed, _) = handle_tabs_call(
+        let (probed, _, _) = handle_tabs_call(
             ext_id,
             1,
             &gate,
@@ -596,7 +618,7 @@ mod tests {
         assert_eq!(probed, json!([]));
 
         // Querying public.example succeeds and exposes url/title
-        let (visible, _) = handle_tabs_call(
+        let (visible, _, _) = handle_tabs_call(
             ext_id,
             1,
             &gate,
@@ -611,10 +633,99 @@ mod tests {
 
         // Extension WITH "tabs" permission sees everything
         let full_gate = gate_with(r#"["tabs"]"#, "[]");
-        let (full_got, _) = handle_tabs_call(ext_id, 1, &full_gate, &mut host, "get", &json!([t1]))
-            .expect("tabs.get with tabs perm");
+        let (full_got, _, _) =
+            handle_tabs_call(ext_id, 1, &full_gate, &mut host, "get", &json!([t1]))
+                .expect("tabs.get with tabs perm");
         assert_eq!(full_got["url"], json!("https://secret.example/bank"));
         assert_eq!(full_got["title"], json!("Bank"));
+    }
+
+    #[test]
+    fn test_tabs_create_update_remove_send_message_and_query_filters() {
+        let mut host = InMemoryTabsHost::new();
+        let t1 = host.push_tab("https://one.example/", "One", true);
+        let ext_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let gate = gate_with(r#"["tabs"]"#, "[]");
+
+        // Create pinned inactive tab
+        let (created, _, _) = handle_tabs_call(
+            ext_id,
+            1,
+            &gate,
+            &mut host,
+            "create",
+            &json!([{ "url": "https://two.example/", "active": false, "pinned": true }]),
+        )
+        .expect("tabs.create");
+        let t2 = created["id"].as_u64().expect("tab id");
+        assert_eq!(created["pinned"], json!(true));
+        assert_eq!(created["active"], json!(false));
+
+        // Non-URL query filters (pinned, active, windowId, status)
+        let (pinned_tabs, _, _) = handle_tabs_call(
+            ext_id,
+            1,
+            &gate,
+            &mut host,
+            "query",
+            &json!([{ "pinned": true, "active": false, "windowId": 1, "status": "complete" }]),
+        )
+        .expect("tabs.query filters");
+        assert_eq!(pinned_tabs.as_array().expect("arr").len(), 1);
+        assert_eq!(pinned_tabs[0]["id"], json!(t2));
+
+        // Update missing tab with active:true must NOT clobber existing active tab
+        assert!(matches!(
+            handle_tabs_call(
+                ext_id,
+                1,
+                &gate,
+                &mut host,
+                "update",
+                &json!([9999, { "active": true }])
+            ),
+            Err(ApiError::InvalidArguments(_))
+        ));
+        assert_eq!(host.active_tab_id(), Some(t1));
+
+        // Update active tab URL via 1-arg update(props)
+        let (updated, _, mutation) = handle_tabs_call(
+            ext_id,
+            1,
+            &gate,
+            &mut host,
+            "update",
+            &json!([{ "url": "https://updated.example/" }]),
+        )
+        .expect("tabs.update active");
+        assert_eq!(updated["url"], json!("https://updated.example/"));
+        assert_eq!(mutation, Some(TabMutation::Navigated(t1)));
+
+        // sendMessage emits tabs.onMessage with Rust-authored sender
+        let (_, msg_events, _) = handle_tabs_call(
+            ext_id,
+            9,
+            &gate,
+            &mut host,
+            "sendMessage",
+            &json!([t2, { "hello": "tab" }]),
+        )
+        .expect("tabs.sendMessage");
+        assert_eq!(msg_events.len(), 1);
+        assert_eq!(msg_events[0].event_name, "tabs.onMessage");
+        assert_eq!(msg_events[0].args[0], json!(t2));
+        assert_eq!(msg_events[0].args[1], json!({ "hello": "tab" }));
+        assert_eq!(
+            msg_events[0].args[2],
+            json!({ "id": ext_id, "contextId": 9, "tabId": t2 })
+        );
+
+        // Remove tab returns Removed mutation and reindexes
+        let (_, _, rm_mut) = handle_tabs_call(ext_id, 1, &gate, &mut host, "remove", &json!([t1]))
+            .expect("tabs.remove");
+        assert_eq!(rm_mut, Some(TabMutation::Removed(vec![t1])));
+        assert_eq!(host.list_tabs().len(), 1);
+        assert_eq!(host.list_tabs()[0].index, 0);
     }
 
     #[test]
@@ -644,6 +755,8 @@ mod tests {
             "file:///etc/passwd",
             "moonlight://settings",
             "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/secret.html",
+            "chrome-extension://user:pass@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:8080/popup.html",
             "../escape.html",
         ];
         for bad in blocked {

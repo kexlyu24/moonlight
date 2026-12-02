@@ -160,24 +160,29 @@ pub fn parse_badge_color(val: &Value) -> Result<BadgeColor, ApiError> {
                     "unsupported badge color '{s}': expected #RGB, #RRGGBB, #RRGGBBAA, or [r,g,b,a]"
                 ))
             })?;
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(ApiError::InvalidArguments(format!(
+                    "invalid hex badge color: '{s}'"
+                )));
+            }
             match hex.len() {
                 3 => {
-                    let r = parse_hex_nibble(&hex[0..1], s)?;
-                    let g = parse_hex_nibble(&hex[1..2], s)?;
-                    let b = parse_hex_nibble(&hex[2..3], s)?;
+                    let r = parse_hex(&hex[0..1], s)?;
+                    let g = parse_hex(&hex[1..2], s)?;
+                    let b = parse_hex(&hex[2..3], s)?;
                     Ok([r * 17, g * 17, b * 17, 255])
                 }
                 6 => {
-                    let r = parse_hex_byte(&hex[0..2], s)?;
-                    let g = parse_hex_byte(&hex[2..4], s)?;
-                    let b = parse_hex_byte(&hex[4..6], s)?;
+                    let r = parse_hex(&hex[0..2], s)?;
+                    let g = parse_hex(&hex[2..4], s)?;
+                    let b = parse_hex(&hex[4..6], s)?;
                     Ok([r, g, b, 255])
                 }
                 8 => {
-                    let r = parse_hex_byte(&hex[0..2], s)?;
-                    let g = parse_hex_byte(&hex[2..4], s)?;
-                    let b = parse_hex_byte(&hex[4..6], s)?;
-                    let a = parse_hex_byte(&hex[6..8], s)?;
+                    let r = parse_hex(&hex[0..2], s)?;
+                    let g = parse_hex(&hex[2..4], s)?;
+                    let b = parse_hex(&hex[4..6], s)?;
+                    let a = parse_hex(&hex[6..8], s)?;
                     Ok([r, g, b, a])
                 }
                 _ => Err(ApiError::InvalidArguments(format!(
@@ -191,12 +196,7 @@ pub fn parse_badge_color(val: &Value) -> Result<BadgeColor, ApiError> {
     }
 }
 
-fn parse_hex_nibble(slice: &str, original: &str) -> Result<u8, ApiError> {
-    u8::from_str_radix(slice, 16)
-        .map_err(|_| ApiError::InvalidArguments(format!("invalid hex color '{original}'")))
-}
-
-fn parse_hex_byte(slice: &str, original: &str) -> Result<u8, ApiError> {
+fn parse_hex(slice: &str, original: &str) -> Result<u8, ApiError> {
     u8::from_str_radix(slice, 16)
         .map_err(|_| ApiError::InvalidArguments(format!("invalid hex color '{original}'")))
 }
@@ -458,6 +458,16 @@ mod tests {
             parse_badge_color(&json!("not-a-color")),
             Err(ApiError::InvalidArguments(_))
         ));
+        // Multi-byte UTF-8 and signed hex strings must return Err cleanly without panicking
+        for bad in ["#éa", "#😀ab", "#+1+2+3", "#-12345"] {
+            assert!(
+                matches!(
+                    parse_badge_color(&json!(bad)),
+                    Err(ApiError::InvalidArguments(_))
+                ),
+                "malformed badge color '{bad}' must return Err"
+            );
+        }
 
         let manifest = parse_manifest(ACTION_MANIFEST).expect("valid manifest");
         let ext_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

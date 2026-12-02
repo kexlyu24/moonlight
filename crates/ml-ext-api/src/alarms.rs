@@ -71,6 +71,10 @@ impl AlarmManager {
         }
 
         let clamped_period = period.map(|p| p.max(MIN_ALARM_PERIOD_MINUTES));
+        if let Some(p_min) = clamped_period {
+            // Validate period fits in u64 ms even when `when` or `delayInMinutes` is also given.
+            minutes_to_ms(p_min, "periodInMinutes")?;
+        }
         let min_fire_time = now_ms.saturating_add(MIN_ALARM_DELAY_MS);
 
         let scheduled_time_ms = if let Some(when_ms) = when {
@@ -371,6 +375,15 @@ mod tests {
         ));
         assert!(matches!(
             handle_alarms_call(&mut mgr, "create", &json!([{ "periodInMinutes": 0.0 }]), t0),
+            Err(ApiError::InvalidArguments(_))
+        ));
+        assert!(matches!(
+            handle_alarms_call(
+                &mut mgr,
+                "create",
+                &json!([{ "delayInMinutes": 1.0, "periodInMinutes": 1e308 }]),
+                t0
+            ),
             Err(ApiError::InvalidArguments(_))
         ));
 
